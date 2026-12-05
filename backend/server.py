@@ -699,13 +699,6 @@ p {
         status_code=403
     )
 
-</body>
-</html>
-""",
-        status_code=403
-    )
-
-
 
 @api.get("/script/selfbot.lua", response_class=PlainTextResponse)
 async def selfbot_lua():
