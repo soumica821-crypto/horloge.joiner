@@ -7,6 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local req = (syn and syn.request) or http_request or request or (http and http.request) or (fluxus and fluxus.request)
 local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+local openUrl = open_url or (syn and syn.open_browser) or openbrowser or (identify_executor and nil)
 local API = "__API__"
 local PINK, GREY, GREEN, RED = Color3.fromRGB(255, 42, 133), Color3.fromRGB(160, 160, 171), Color3.fromRGB(52, 211, 153), Color3.fromRGB(248, 113, 113)
 -----mimi---
@@ -268,7 +269,20 @@ local function join(log)
     if tick() < joiningUntil then return end
     joiningUntil = tick() + 8
     ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), PINK
-    pcall(function() TeleportService:TeleportToPlaceInstance(log.place_id, log.job_id, LP) end)
+    local placeId = tonumber(log.place_id) or game.PlaceId
+    local jobId = tostring(log.job_id or "")
+    local launchUrl = ("roblox://experiences/start?placeId=%d&gameInstanceId=%s"):format(placeId, HttpService:UrlEncode(jobId))
+    local webUrl = ("https://www.roblox.com/games/start?placeId=%d&gameInstanceId=%s"):format(placeId, HttpService:UrlEncode(jobId))
+    local opened = false
+    if openUrl then
+        opened = pcall(openUrl, launchUrl) or pcall(openUrl, webUrl)
+    end
+    if not opened and setclipboard then
+        pcall(setclipboard, webUrl)
+    end
+    if not opened then
+        pcall(function() TeleportService:TeleportToPlaceInstance(placeId, jobId, LP) end)
+    end
 end
 TeleportService.TeleportInitFailed:Connect(function(_, result)
     joiningUntil = 0
