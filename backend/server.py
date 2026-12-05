@@ -613,19 +613,25 @@ async def my_script(user=Depends(current_user)):
                                  f'loadstring(game:HttpGet("{PUBLIC_API}/script/selfbot.lua"))()')
     return out
 
-
 @api.get("/script/client.lua")
-async def client_lua():
-    return HTMLResponse(
-        content="""
+async def client_lua(request: Request):
+    user_agent = request.headers.get("user-agent", "").lower()
+
+    if "roblox" not in user_agent:
+        return HTMLResponse(
+            content="""
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Access Denied | Horloge Joiner</title>
+
+<title>Not Authorized | Horloge Joiner</title>
+
 <style>
-* { box-sizing: border-box; }
+* {
+    box-sizing: border-box;
+}
 
 body {
     margin: 0;
@@ -634,71 +640,181 @@ body {
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    background: linear-gradient(125deg, #100b19, #291027, #190d20, #40102f, #100b19);
+    position: relative;
+    isolation: isolate;
+
+    background: linear-gradient(
+        125deg,
+        #100b19,
+        #291027,
+        #190d20,
+        #40102f,
+        #100b19
+    );
+
     background-size: 400% 400%;
     animation: backgroundMove 12s ease infinite;
+
     color: white;
     font-family: Arial, sans-serif;
     text-align: center;
 }
 
+/* Animated pink glow */
+body::before {
+    content: "";
+    position: fixed;
+    inset: -50%;
+    z-index: -1;
+
+    background:
+        radial-gradient(
+            circle at 25% 35%,
+            rgba(255, 40, 170, 0.22),
+            transparent 35%
+        ),
+        radial-gradient(
+            circle at 75% 65%,
+            rgba(190, 40, 255, 0.18),
+            transparent 35%
+        ),
+        radial-gradient(
+            circle at 50% 10%,
+            rgba(255, 80, 190, 0.12),
+            transparent 30%
+        );
+
+    filter: blur(45px);
+    animation: pinkGlow 9s ease-in-out infinite alternate;
+}
+
+/* Background animations */
 @keyframes backgroundMove {
-    0% { background-position: 0% 50%; }
-    50% { background-position: 100% 50%; }
-    100% { background-position: 0% 50%; }
+    0% {
+        background-position: 0% 50%;
+    }
+    50% {
+        background-position: 100% 50%;
+    }
+    100% {
+        background-position: 0% 50%;
+    }
+}
+
+@keyframes pinkGlow {
+    0% {
+        transform: translate(-5%, -3%) scale(1);
+    }
+    50% {
+        transform: translate(5%, 4%) scale(1.15);
+    }
+    100% {
+        transform: translate(-3%, 6%) scale(1.05);
+    }
 }
 
 .content {
     width: 90%;
     max-width: 650px;
+    position: relative;
+    z-index: 1;
     animation: appear 1s ease-out;
 }
 
 @keyframes appear {
-    from { opacity: 0; transform: translateY(15px); }
-    to { opacity: 1; transform: translateY(0); }
+    from {
+        opacity: 0;
+        transform: translateY(15px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
 }
 
 .status {
     font-size: 21px;
     font-weight: bold;
     margin-bottom: 28px;
+    color: #ffffff;
 }
 
 h1 {
     font-size: clamp(23px, 5vw, 31px);
+    font-weight: 800;
     line-height: 1.4;
+    margin: 0 0 16px;
+
+    text-shadow:
+        0 0 15px rgba(255, 65, 185, 0.35);
 }
 
 p {
     color: #d1c8d4;
     font-size: 19px;
     line-height: 1.5;
+    margin: 0;
 }
 
+/* Pink separator */
 .line {
     width: 65px;
     height: 3px;
     margin: 25px auto;
     border-radius: 10px;
+
     background: #ff4db8;
     box-shadow: 0 0 15px #ff4db8;
+
+    animation: lineGlow 2s ease-in-out infinite alternate;
+}
+
+@keyframes lineGlow {
+    from {
+        box-shadow: 0 0 5px #ff4db8;
+    }
+    to {
+        box-shadow: 0 0 22px #ff4db8;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation: none !important;
+    }
 }
 </style>
 </head>
+
 <body>
+
 <main class="content">
-    <div class="status">⛔️ Not Authorized ⛔️</div>
-    <h1>You are not allowed to view these files.</h1>
+
+    <div class="status">
+        ⛔️ Not Authorized ⛔️
+    </div>
+
+    <h1>
+        You are not allowed to view these files.
+    </h1>
+
     <div class="line"></div>
-    <p>Close this page &amp; proceed.</p>
+
+    <p>
+        Close this page &amp; proceed.
+    </p>
+
 </main>
+
 </body>
 </html>
 """,
-        status_code=403
-    )
+            status_code=403
+        )
 
+    return PlainTextResponse(
+        content=lua_scripts.render(lua_scripts.CLIENT, PUBLIC_API)
+    )
 
 @api.get("/script/selfbot.lua", response_class=PlainTextResponse)
 async def selfbot_lua():
