@@ -614,8 +614,11 @@ async def my_script(user=Depends(current_user)):
     return out
 
 @api.get("/script/client.lua")
-async def client_lua(request: Request):
-    user_agent = request.headers.get("user-agent", "").lower()
+async def client_lua():
+    return PlainTextResponse(
+        content="Forbidden",
+        status_code=403
+    )
 
     if "roblox" not in user_agent:
         return HTMLResponse(
