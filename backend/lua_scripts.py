@@ -7,10 +7,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local req = (syn and syn.request) or http_request or request or (http and http.request) or (fluxus and fluxus.request)
 local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
-local openUrl = open_url or (syn and syn.open_browser) or openbrowser or (identify_executor and nil)
+local openUrl = open_url or (syn and syn.open_browser) or openbrowser
 local API = "__API__"
 local PINK, GREY, GREEN, RED = Color3.fromRGB(255, 42, 133), Color3.fromRGB(160, 160, 171), Color3.fromRGB(52, 211, 153), Color3.fromRGB(248, 113, 113)
------mimi---
+
 local function getHwid()
     local ok, id = pcall(function() return gethwid and gethwid() end)
     if ok and id then return tostring(id) end
@@ -31,14 +31,16 @@ local function call(method, path, body, headers)
     return HttpService:JSONDecode(res.Body)
 end
 
--- ================= UI =================
 local function new(class, props, parent)
     local o = Instance.new(class)
     for k, v in pairs(props) do o[k] = v end
     if parent then o.Parent = parent end
     return o
 end
-local function corner(o, r) new("UICorner", {CornerRadius = UDim.new(0, r or 10)}, o) end
+
+local function corner(o, r)
+    new("UICorner", {CornerRadius = UDim.new(0, r or 10)}, o)
+end
 
 local function guiParent()
     local ok, h = pcall(function() return gethui and gethui() end)
@@ -94,7 +96,6 @@ local function webImage(url)
     return nil
 end
 
--- Brainrot picture: 3D model from the game (any brainrot), fallback to the website image
 local function brainrotPic(parent, name, url)
     local box = new("Frame", {Size = UDim2.fromOffset(38, 38), Position = UDim2.fromOffset(4, 4), BackgroundColor3 = Color3.fromRGB(16, 16, 22), BorderSizePixel = 0}, parent)
     corner(box, 8)
@@ -139,7 +140,6 @@ local function addRow(ui, text, color, btnText, onClick, name, image)
     end
 end
 
--- ================= SCANNER (Steal a Brainrot) =================
 local function txt(o)
     if not o or not (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) then return nil end
     local ok, t = pcall(function() return o.ContentText end)
@@ -166,7 +166,6 @@ pcall(function()
     for _, a in ipairs(ReplicatedStorage.Models.Animals:GetChildren()) do ANIMALS[a.Name] = true end
 end)
 
--- Scans every plot / podium / brainrot of the whole server
 local function scan()
     local found, seen = {}, {}
     local function push(key, d) if d and not seen[key] then seen[key] = true; table.insert(found, d) end end
@@ -195,7 +194,6 @@ local function scan()
     return found
 end
 
--- Scans repeatedly (max 4.5s) until the result is stable, to catch streamed-in plots
 local function deepScan()
     local t0, last, stable, all = tick(), -1, tick(), {}
     repeat
@@ -220,7 +218,7 @@ local hopTry = 0
 local function hop()
     hopTry = hopTry + 1
     if hopTry % 2 == 1 then
-        TeleportService:Teleport(game.PlaceId, LP) -- random server
+        TeleportService:Teleport(game.PlaceId, LP)
         return
     end
     local body = httpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId))
@@ -241,7 +239,6 @@ end
 '''
 
 CLIENT = COMMON + r'''
--- ===== Horloge Joiner : Auto Joiner =====
 local KEY = (getgenv and getgenv().script_key) or script_key
 local HWID = getHwid()
 local ui = buildUI("Horloge Joiner")
@@ -271,14 +268,10 @@ local function join(log)
     ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), PINK
     local placeId = tonumber(log.place_id) or game.PlaceId
     local jobId = tostring(log.job_id or "")
-    local launchUrl = ("roblox://experiences/start?placeId=%d&gameInstanceId=%s"):format(placeId, HttpService:UrlEncode(jobId))
-    local webUrl = ("https://www.roblox.com/games/start?placeId=%d&gameInstanceId=%s"):format(placeId, HttpService:UrlEncode(jobId))
     local opened = false
     if openUrl then
-        opened = pcall(openUrl, launchUrl) or pcall(openUrl, webUrl)
-    end
-    if not opened and setclipboard then
-        pcall(setclipboard, webUrl)
+        local launchUrl = ("roblox://experiences/start?placeId=%d&gameInstanceId=%s"):format(placeId, HttpService:UrlEncode(jobId))
+        opened = pcall(openUrl, launchUrl)
     end
     if not opened then
         pcall(function() TeleportService:TeleportToPlaceInstance(placeId, jobId, LP) end)
@@ -317,7 +310,6 @@ end
 '''
 
 OWNER_SELFBOT = COMMON + r'''
--- ===== Horloge Joiner : OWNER SELF BOT =====
 local KEY = (getgenv and getgenv().script_key) or script_key
 local HWID = getHwid()
 local LOADER = 'getgenv().script_key="' .. tostring(KEY) .. '"; loadstring(game:HttpGet("' .. API .. '/script/selfbot.lua"))()'
@@ -387,7 +379,6 @@ end
 '''
 
 BOT = COMMON + r'''
--- ===== Horloge Joiner : SERVER BOT (in-game scanner account) =====
 local TOKEN = "__BOT_TOKEN__"
 local LOADER = 'loadstring(game:HttpGet("' .. API .. '/script/bot.lua?token=' .. TOKEN .. '"))()'
 local ui = buildUI("Horloge Bot")
