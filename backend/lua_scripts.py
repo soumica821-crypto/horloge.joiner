@@ -4,7 +4,6 @@ local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
 local LP = Players.LocalPlayer
 local req = (syn and syn.request) or http_request or request or (http and http.request) or (fluxus and fluxus.request) or (krnl and krnl.request)
@@ -67,14 +66,7 @@ local function launchTarget(placeId, jobId)
     return false
 end
 
-local function triggerExperience(ui, title, msg, accentColor)
-    pcall(function()
-        StarterGui:SetCore("SendNotification", {
-            Title = title,
-            Text = msg,
-            Duration = 5
-        })
-    end)
+local function triggerExperience(ui, accentColor)
     if ui and ui.main then
         local stroke = ui.main:FindFirstChildOfClass("UIStroke")
         if stroke then
@@ -88,6 +80,24 @@ local function triggerExperience(ui, title, msg, accentColor)
             end)
         end
     end
+end
+
+local function isHwidResetError(errStr)
+    local low = string.lower(tostring(errStr or ""))
+    return string.find(low, "hwid", 1, true) ~= nil or string.find(low, "reset", 1, true) ~= nil
+end
+
+local function handleAuthError(ui, errStr)
+    local msg = tostring(errStr)
+    ui.status.Text, ui.status.TextColor3 = "Auth failed: " .. msg, RED
+    triggerExperience(ui, RED)
+    if isHwidResetError(msg) then
+        pcall(function()
+            LP:Kick("Reset HWID failed: please reset your HWID on the website (" .. msg .. ")")
+        end)
+        return true
+    end
+    return false
 end
 
 local function getHwid()
@@ -323,17 +333,11 @@ local HWID = getHwid()
 local ui = buildUI("Horloge Joiner")
 local auth, err = call("POST", "/script/auth", {key = KEY, hwid = HWID})
 if not auth then
-    local errStr = tostring(err)
-    ui.status.Text, ui.status.TextColor3 = "Auth failed: " .. errStr, RED
     ui.button.Text = "Get a slot on the website"
-    if string.find(string.lower(errStr), "hwid") or string.find(string.lower(errStr), "reset") then
-        triggerExperience(ui, "Reset HWID Failed", errStr, RED)
-    else
-        triggerExperience(ui, "Auth Failed", errStr, RED)
-    end
+    handleAuthError(ui, err)
     return
 end
-triggerExperience(ui, "Key Validated", "Connected as " .. tostring(auth.username), GREEN)
+triggerExperience(ui, GREEN)
 local autoJoin = auth.auto_join
 ui.status.Text, ui.status.TextColor3 = "Connected as " .. auth.username .. " - waiting for logs...", GREEN
 ui.stats.Text = "Divisions: " .. table.concat(auth.divisions, ", ")
@@ -393,16 +397,10 @@ local LOADER = 'getgenv().script_key="' .. tostring(KEY) .. '"; loadstring(game:
 local ui = buildUI("Horloge Self Bot")
 local st, err = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
 if not st then
-    local errStr = tostring(err)
-    ui.status.Text, ui.status.TextColor3 = "Auth failed: " .. errStr, RED
-    if string.find(string.lower(errStr), "hwid") or string.find(string.lower(errStr), "reset") then
-        triggerExperience(ui, "Reset HWID Failed", errStr, RED)
-    else
-        triggerExperience(ui, "Auth Failed", errStr, RED)
-    end
+    handleAuthError(ui, err)
     return
 end
-triggerExperience(ui, "Key Validated", "Self bot ready", GREEN)
+triggerExperience(ui, GREEN)
 local enabled, running, queued = st.enabled, false, false
 local function setStatus(t, c) ui.status.Text, ui.status.TextColor3 = t, c or GREY end
 local function setStats(s) ui.stats.Text = ("Servers scanned: %d  |  Brainrots shared: %d"):format(s.runs or 0, s.logged or 0) end
