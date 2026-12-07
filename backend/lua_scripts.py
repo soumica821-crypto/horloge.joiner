@@ -4,6 +4,8 @@ local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local StarterGui = game:GetService("StarterGui")
+local TweenService = game:GetService("TweenService")
 local LP = Players.LocalPlayer
 local req = (syn and syn.request) or http_request or request or (http and http.request) or (fluxus and fluxus.request) or (krnl and krnl.request)
 local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport) or (krnl and krnl.queue_on_teleport)
@@ -38,6 +40,54 @@ local function openExternalUrl(url)
         end
     end
     return false
+end
+
+local function copyExternalLink(url)
+    local clipFn = setclipboard or toclipboard or (syn and syn.write_clipboard)
+    if type(clipFn) == "function" then
+        pcall(clipFn, url)
+        return true
+    end
+    return false
+end
+
+local function launchTarget(placeId, jobId)
+    local pid = tonumber(placeId) or game.PlaceId
+    local jid = tostring(jobId or "")
+    local url
+    if jid ~= "" then
+        url = ("roblox://experiences/start?placeId=%d&gameInstanceId=%s"):format(pid, HttpService:UrlEncode(jid))
+    else
+        url = ("roblox://experiences/start?placeId=%d"):format(pid)
+    end
+    if openExternalUrl(url) then
+        return true
+    end
+    copyExternalLink(url)
+    return false
+end
+
+local function triggerExperience(ui, title, msg, accentColor)
+    pcall(function()
+        StarterGui:SetCore("SendNotification", {
+            Title = title,
+            Text = msg,
+            Duration = 5
+        })
+    end)
+    if ui and ui.main then
+        local stroke = ui.main:FindFirstChildOfClass("UIStroke")
+        if stroke then
+            local origColor = stroke.Color
+            stroke.Color = accentColor or PINK
+            TweenService:Create(stroke, TweenInfo.new(0.25), {Thickness = 2.5, Transparency = 0.1}):Play()
+            task.delay(1.2, function()
+                if stroke and stroke.Parent then
+                    TweenService:Create(stroke, TweenInfo.new(0.4), {Thickness = 1, Transparency = 0.55, Color = origColor}):Play()
+                end
+            end)
+        end
+    end
 end
 
 local function getHwid()
@@ -106,7 +156,7 @@ local function buildUI(title)
         list.Visible, button.Visible = not minimized, not minimized
         main.Size = minimized and UDim2.fromOffset(390, 88) or UDim2.fromOffset(390, 440)
     end)
-    return {status = status, stats = stats, button = button, list = list}
+    return {main = main, status = status, stats = stats, button = button, list = list}
 end
 
 local imgCache = {}
@@ -247,7 +297,7 @@ local hopTry = 0
 local function hop()
     hopTry = hopTry + 1
     if hopTry % 2 == 1 then
-        TeleportService:Teleport(game.PlaceId, LP)
+        launchTarget(game.PlaceId, "")
         return
     end
     local body = httpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId))
@@ -260,9 +310,9 @@ local function hop()
         end)
     end
     if #servers > 0 then
-        TeleportService:TeleportToPlaceInstance(game.PlaceId, servers[math.random(1, #servers)], LP)
+        launchTarget(game.PlaceId, servers[math.random(1, #servers)])
     else
-        TeleportService:Teleport(game.PlaceId, LP)
+        launchTarget(game.PlaceId, "")
     end
 end
 '''
@@ -273,10 +323,17 @@ local HWID = getHwid()
 local ui = buildUI("Horloge Joiner")
 local auth, err = call("POST", "/script/auth", {key = KEY, hwid = HWID})
 if not auth then
-    ui.status.Text, ui.status.TextColor3 = "Auth failed: " .. tostring(err), RED
+    local errStr = tostring(err)
+    ui.status.Text, ui.status.TextColor3 = "Auth failed: " .. errStr, RED
     ui.button.Text = "Get a slot on the website"
+    if string.find(string.lower(errStr), "hwid") or string.find(string.lower(errStr), "reset") then
+        triggerExperience(ui, "Reset HWID Failed", errStr, RED)
+    else
+        triggerExperience(ui, "Auth Failed", errStr, RED)
+    end
     return
 end
+triggerExperience(ui, "Key Validated", "Connected as " .. tostring(auth.username), GREEN)
 local autoJoin = auth.auto_join
 ui.status.Text, ui.status.TextColor3 = "Connected as " .. auth.username .. " - waiting for logs...", GREEN
 ui.stats.Text = "Divisions: " .. table.concat(auth.divisions, ", ")
@@ -295,13 +352,7 @@ local function join(log)
     if tick() < joiningUntil then return end
     joiningUntil = tick() + 8
     ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), PINK
-    local placeId = tonumber(log.place_id) or game.PlaceId
-    local jobId = tostring(log.job_id or "")
-    local launchUrl = ("roblox://experiences/start?placeId=%d&gameInstanceId=%s"):format(placeId, HttpService:UrlEncode(jobId))
-    local opened = openExternalUrl(launchUrl)
-    if not opened then
-        pcall(function() TeleportService:TeleportToPlaceInstance(placeId, jobId, LP) end)
-    end
+    launchTarget(log.place_id, log.job_id)
 end
 TeleportService.TeleportInitFailed:Connect(function(_, result)
     joiningUntil = 0
@@ -342,9 +393,16 @@ local LOADER = 'getgenv().script_key="' .. tostring(KEY) .. '"; loadstring(game:
 local ui = buildUI("Horloge Self Bot")
 local st, err = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
 if not st then
-    ui.status.Text, ui.status.TextColor3 = "Auth failed: " .. tostring(err), RED
+    local errStr = tostring(err)
+    ui.status.Text, ui.status.TextColor3 = "Auth failed: " .. errStr, RED
+    if string.find(string.lower(errStr), "hwid") or string.find(string.lower(errStr), "reset") then
+        triggerExperience(ui, "Reset HWID Failed", errStr, RED)
+    else
+        triggerExperience(ui, "Auth Failed", errStr, RED)
+    end
     return
 end
+triggerExperience(ui, "Key Validated", "Self bot ready", GREEN)
 local enabled, running, queued = st.enabled, false, false
 local function setStatus(t, c) ui.status.Text, ui.status.TextColor3 = t, c or GREY end
 local function setStats(s) ui.stats.Text = ("Servers scanned: %d  |  Brainrots shared: %d"):format(s.runs or 0, s.logged or 0) end
