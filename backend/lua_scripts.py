@@ -5,11 +5,40 @@ local TeleportService = game:GetService("TeleportService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
-local req = (syn and syn.request) or http_request or request or (http and http.request) or (fluxus and fluxus.request)
-local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
-local openUrl = open_url or (syn and syn.open_browser) or openbrowser
+local req = (syn and syn.request) or http_request or request or (http and http.request) or (fluxus and fluxus.request) or (krnl and krnl.request)
+local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport) or (krnl and krnl.queue_on_teleport)
 local API = "__API__"
 local PINK, GREY, GREEN, RED = Color3.fromRGB(255, 42, 133), Color3.fromRGB(160, 160, 171), Color3.fromRGB(52, 211, 153), Color3.fromRGB(248, 113, 113)
+
+local function openExternalUrl(url)
+    local candidates = {
+        open_url,
+        openurl,
+        openbrowser,
+        open_browser,
+        shell_open,
+        shellopen,
+        syn and syn.open_browser,
+        syn and syn.open_url,
+        fluxus and fluxus.open_url,
+        krnl and krnl.open_url,
+        delta and delta.open_url,
+        codex and codex.open_url,
+        arceus and arceus.open_url,
+        solara and solara.open_url,
+        awp and awp.open_url,
+        zenith and zenith.open_url
+    }
+    for _, fn in ipairs(candidates) do
+        if type(fn) == "function" then
+            local ok, res = pcall(fn, url)
+            if ok and res ~= false then
+                return true
+            end
+        end
+    end
+    return false
+end
 
 local function getHwid()
     local ok, id = pcall(function() return gethwid and gethwid() end)
@@ -268,11 +297,8 @@ local function join(log)
     ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), PINK
     local placeId = tonumber(log.place_id) or game.PlaceId
     local jobId = tostring(log.job_id or "")
-    local opened = false
-    if openUrl then
-        local launchUrl = ("roblox://experiences/start?placeId=%d&gameInstanceId=%s"):format(placeId, HttpService:UrlEncode(jobId))
-        opened = pcall(openUrl, launchUrl)
-    end
+    local launchUrl = ("roblox://experiences/start?placeId=%d&gameInstanceId=%s"):format(placeId, HttpService:UrlEncode(jobId))
+    local opened = openExternalUrl(launchUrl)
     if not opened then
         pcall(function() TeleportService:TeleportToPlaceInstance(placeId, jobId, LP) end)
     end
