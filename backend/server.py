@@ -34,6 +34,40 @@ OWNER_DISCORD_ID = os.environ["OWNER_DISCORD_ID"]
 def is_owner(u):
     return u.get("discord_id") == OWNER_DISCORD_ID
 BOT_TOKEN = os.environ["BOT_API_TOKEN"]
+
+# Discord Logs Bot
+DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+
+DISCORD_LOG_CHANNELS = {
+    "og": os.environ.get("DISCORD_OG_CHANNEL", ""),
+    "peak": os.environ.get("DISCORD_PEAK_CHANNEL", ""),
+    "high": os.environ.get("DISCORD_HIGH_CHANNEL", ""),
+    "mid": os.environ.get("DISCORD_MID_CHANNEL", ""),
+    "low": os.environ.get("DISCORD_LOW_CHANNEL", ""),
+}
+
+DISCORD_COLORS = {
+    "og": 0xFFD700,
+    "peak": 0x9B59B6,
+    "high": 0x3498DB,
+    "mid": 0x2ECC71,
+    "low": 0x95A5A6,
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 FRONTEND_URL = os.environ["FRONTEND_URL"]
 PUBLIC_API = os.environ["PUBLIC_API"].rstrip("/")
 DISCORD_CLIENT_ID = os.environ["DISCORD_CLIENT_ID"]
@@ -391,6 +425,68 @@ async def set_filters(body: Filters, user=Depends(current_user)):
     return body.model_dump()
 
 # ---------------- Logs ----------------
+
+async def send_discord_log(log):
+    if not DISCORD_BOT_TOKEN:
+        logger.warning("Discord bot token is not configured")
+        return
+
+    tier = log.get("tier", "").lower()
+    channel_id = DISCORD_LOG_CHANNELS.get(tier)
+
+    if not channel_id:
+        logger.warning("Discord channel missing for tier: %s", tier)
+        return
+
+    mutation = log.get("mutation", "Normal")
+    multiplier = MUTATIONS.get(mutation, 1.0)
+
+    embed = {
+        "title": log.get("name", "Unknown Brainrot"),
+        "color": DISCORD_COLORS.get(tier, 0x5865F2),
+        "fields": [
+            {"name": "Rarity", "value": log.get("rarity", "Unknown"), "inline": True},
+            {"name": "Mutation", "value": f"{mutation} (×{multiplier:g})", "inline": True},
+            {"name": "Income", "value": log.get("value_text", "Unknown"), "inline": True},
+            {"name": "Tier", "value": tier.upper(), "inline": True}
+        ],
+        "footer": {"text": "Horloge Joiner • Brainrot Logs"},
+        "timestamp": log["created_at"].isoformat()
+    }
+
+    if log.get("image"):
+        embed["thumbnail"] = {"url": log["image"]}
+
+    try:
+        async with httpx.AsyncClient(timeout=10) as hc:
+            response = await hc.post(
+                f"{DISCORD_API}/channels/{channel_id}/messages",
+                headers={"Authorization": f"Bot {DISCORD_BOT_TOKEN}"},
+                json={"embeds": [embed], "allowed_mentions": {"parse": []}}
+            )
+            response.raise_for_status()
+    except Exception:
+        logger.exception("Discord notification failed for tier %s", tier)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 async def insert_log(name, mutation, job_id, place_id, players, generation="", source="bot"):
     b = BY_NAME.get((name or "").strip().lower())
     mutation = mutation if mutation in MUTATIONS else "Normal"
@@ -412,8 +508,16 @@ async def insert_log(name, mutation, job_id, place_id, players, generation="", s
            "image": b["image"] if b else None, "mutation": mutation, "value": value, "value_text": fmt_value(value),
            "tier": tier, "job_id": job_id, "place_id": place_id or PLACE_ID, "players": players,
            "source": source, "created_at": now()}
+    
+    
     await db.logs.insert_one(doc)
-    return doc
+
+await send_discord_log(doc)
+
+return doc
+    
+    
+    
 
 class Found(BaseModel):
     name: str
