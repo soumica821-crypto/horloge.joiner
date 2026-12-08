@@ -174,7 +174,15 @@ local function brainrotPic(parent, name, url)
             cam.CFrame = CFrame.new(cf.Position + cf.LookVector * dist + Vector3.new(0, size.Y * 0.15, 0), cf.Position)
             vp.CurrentCamera = cam
         end)
-        if ok then return end
+        
+        
+        if ok then
+    print("[IMAGE] Viewport créé pour", name)
+    return
+end
+print("[IMAGE] Viewport impossible, essai URL pour", name)
+        
+        
     end
     task.spawn(function()
         local asset = webImage(url)
