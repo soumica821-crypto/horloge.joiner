@@ -145,7 +145,11 @@ local function webImage(url)
     if imgCache[url] ~= nil then return imgCache[url] or nil end
     imgCache[url] = false
     local ok, res = pcall(req, {Url = url, Method = "GET", Headers = {["Accept"] = "image/png"}})
-    if ok and res and res.StatusCode == 200 and res.Body then
+    
+    print("[IMAGE HTTP]", url, ok, res and res.StatusCode, res and #tostring(res.Body or ""))
+
+if ok and res and res.StatusCode == 200 and res.Body then
+    
         pcall(function() if makefolder and not (isfolder and isfolder("horloge")) then makefolder("horloge") end end)
         local path = "horloge/" .. HttpService:GenerateGUID(false) .. ".png"
         local ok2, asset = pcall(function() writefile(path, res.Body); return getasset(path) end)
