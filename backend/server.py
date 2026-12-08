@@ -469,6 +469,144 @@ async def send_discord_log(log):
 
 
 
+async def send_discord_dm(discord_id, title, description, color):
+    if not DISCORD_BOT_TOKEN or not discord_id:
+        logger.warning("Cannot send DM: missing bot token or Discord ID")
+        return False
+
+    headers = {
+        "Authorization": f"Bot {DISCORD_BOT_TOKEN}",
+        "Content-Type": "application/json"
+    }
+
+    async with httpx.AsyncClient(timeout=15) as hc:
+        try:
+            # Create or retrieve the DM channel
+            dm = await hc.post(
+                f"{DISCORD_API}/users/@me/channels",
+                headers=headers,
+                json={"recipient_id": str(discord_id)}
+            )
+            dm.raise_for_status()
+            channel_id = dm.json()["id"]
+
+            # Send the embed
+            response = await hc.post(
+                f"{DISCORD_API}/channels/{channel_id}/messages",
+                headers=headers,
+                json={
+                    "embeds": [{
+                        "title": title,
+                        "description": description,
+                        "color": color,
+                        "footer": {"text": "Horloge Joiner"}
+                    }],
+                    "allowed_mentions": {"parse": []}
+                }
+            )
+            response.raise_for_status()
+            logger.info("DM sent to Discord user %s", discord_id)
+            return True
+
+        except httpx.HTTPStatusError as exc:
+            logger.error(
+                "Discord DM error: %s - %s",
+                exc.response.status_code,
+                exc.response.text[:300]
+            )
+        except httpx.RequestError:
+            logger.exception("Discord DM connection error")
+
+    return False
+
+
+async def notify_slot_expiration(slot, user_id, end_at, prefix):
+    remaining = (end_at - now()).total_seconds()
+
+    if remaining > 15 * 60:
+        return
+
+    user = await db.users.find_one(
+        {"id": user_id},
+        {"_id": 0, "discord_id": 1}
+    )
+
+    if not user or not user.get("discord_id"):
+        return
+
+    end_key = end_at.isoformat()
+    warning_field = f"{prefix}_warned_for"
+    expired_field = f"{prefix}_expired_for"
+
+    if remaining > 0:
+        if slot.get(warning_field) == end_key:
+            return
+
+        sent = await send_discord_dm(
+            user["discord_id"],
+            "Your key expires soon!",
+            "Your key will expire in 15 minutes. Make sure to finish your session.",
+            0xF1C40F
+        )
+
+        if sent:
+            await db.slots.update_one(
+                {"id": slot["id"], warning_field: {"$ne": end_key}},
+                {"$set": {warning_field: end_key}}
+            )
+
+    else:
+        if slot.get(expired_field) == end_key:
+            return
+
+        sent = await send_discord_dm(
+            user["discord_id"],
+            "Your key has expired!",
+            "Your access has expired. Purchase more time to continue using Horloge Joiner.",
+            0xE74C3C
+        )
+
+        if sent:
+            await db.slots.update_one(
+                {"id": slot["id"], expired_field: {"$ne": end_key}},
+                {"$set": {expired_field: end_key}}
+            )
+
+
+async def expiration_worker():
+    while True:
+        try:
+            slots = await db.slots.find({}).to_list(2000)
+
+            for slot in slots:
+                # Notify the original owner
+                await notify_slot_expiration(
+                    slot, slot["user_id"], slot["expires_at"], "owner"
+                )
+
+                # Notify the renter separately, if one exists
+                if slot.get("rented_to") and slot.get("rent_until"):
+                    renter_end = min(
+                        slot["rent_until"],
+                        slot["expires_at"]
+                    )
+
+                    await notify_slot_expiration(
+                        slot, slot["rented_to"], renter_end, "renter"
+                    )
+
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Expiration worker error")
+
+        await asyncio.sleep(30)
+
+
+
+
+
+
 
 
 
