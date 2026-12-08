@@ -10,6 +10,9 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 from urllib.parse import urlencode
+from nacl.signing import VerifyKey
+from nacl.exceptions import BadSignatureError
+
 
 import httpx
 import jwt
@@ -40,6 +43,7 @@ BOT_TOKEN = os.environ["BOT_API_TOKEN"]
 
 # Discord Logs Bot
 DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+DISCORD_PUBLIC_KEY = os.environ.get("DISCORD_PUBLIC_KEY", "").strip()
 
 DISCORD_LOG_CHANNELS = {
     "og": os.environ.get("DISCORD_OG_CHANNEL", ""),
@@ -535,6 +539,68 @@ async def send_discord_dm(discord_id, title, description, color):
             logger.exception("Discord DM connection error")
 
     return False
+
+
+
+
+
+
+
+# ---------------- Discord Slash Commands ----------------
+
+async def register_check_balance_command():
+    if not DISCORD_BOT_TOKEN or not DISCORD_CLIENT_ID:
+        logger.warning("Missing Discord credentials")
+        return
+
+    url = f"{DISCORD_API}/applications/{DISCORD_CLIENT_ID}/commands"
+    headers = {"Authorization": f"Bot {DISCORD_BOT_TOKEN}"}
+
+    command = {
+        "name": "check_balance",
+        "description": "Check a user's Horloge Joiner balance",
+        "options": [{
+            "name": "user_id",
+            "description": "Discord ID of the user",
+            "type": 3,
+            "required": True
+        }]
+    }
+
+    async with httpx.AsyncClient(timeout=15) as hc:
+        response = await hc.get(url, headers=headers)
+        response.raise_for_status()
+        existing = next(
+            (c for c in response.json() if c["name"] == "check_balance"),
+            None
+        )
+
+        if existing:
+            response = await hc.patch(
+                f"{url}/{existing['id']}",
+                headers=headers,
+                json=command
+            )
+        else:
+            response = await hc.post(
+                url, headers=headers, json=command
+            )
+
+        response.raise_for_status()
+        logger.info("Discord /check_balance registered")
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 async def notify_slot_expiration(slot, user_id, end_at, prefix):
