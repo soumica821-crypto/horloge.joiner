@@ -1528,13 +1528,10 @@ async def startup():
     await db.slots.create_index("expires_at")
     await db.giftcards.create_index("code", unique=True)
     await db.oauth_states.create_index("expires_at", expireAfterSeconds=0)
-  try:
+    try:
     await register_check_balance_command()
-except Exception:
+    except Exception:
     logger.exception("Erreur lors de l'enregistrement de /check_balance")
-
-
-
     discord_log_worker_task = asyncio.create_task(discord_log_worker())
     expiration_worker_task = asyncio.create_task(expiration_worker())
 
