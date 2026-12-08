@@ -179,7 +179,6 @@ local function brainrotPic(parent, name, url)
 end
 
 local rowOrder = 0
-print("[IMAGE DEBUG]", log.name, tostring(log.image))
 local function addRow(ui, text, color, btnText, onClick, name, image)
     rowOrder = rowOrder - 1
     local row = new("Frame", {Size = UDim2.new(1, 0, 0, 46), BackgroundColor3 = Color3.fromRGB(24, 24, 32), BorderSizePixel = 0, LayoutOrder = rowOrder}, ui.list)
@@ -349,6 +348,7 @@ while true do
         local best
         for _, log in ipairs(data.logs) do
             if not seen[log.id] and log.job_id ~= game.JobId then
+            print("[IMAGE DEBUG]", log.name, tostring(log.image))
                 seen[log.id] = true
                 addRow(ui, ("%s [%s] %s"):format(log.name, log.mutation, log.value_text), TIER_COLORS[log.tier], "JOIN", function() joiningUntil = 0; join(log) end, log.name, log.image)
                 if not best then best = log end
