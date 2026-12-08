@@ -1333,7 +1333,7 @@ async def revoke_slot(sid: str, user=Depends(admin_user)):
 
 @app.on_event("startup")
 async def startup():
-    global discord_log_worker_task
+    global discord_log_worker_task, expiration_worker_task
 
     await db.users.create_index("id", unique=True)
     await db.users.create_index("discord_id", unique=True)
@@ -1343,7 +1343,7 @@ async def startup():
     await db.oauth_states.create_index("expires_at", expireAfterSeconds=0)
 
     discord_log_worker_task = asyncio.create_task(discord_log_worker())
-    
+    expiration_worker_task = asyncio.create_task(expiration_worker())
 
 app.include_router(api)
 
