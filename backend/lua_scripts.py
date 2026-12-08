@@ -179,6 +179,7 @@ local function brainrotPic(parent, name, url)
 end
 
 local rowOrder = 0
+print("[IMAGE DEBUG]", log.name, tostring(log.image))
 local function addRow(ui, text, color, btnText, onClick, name, image)
     rowOrder = rowOrder - 1
     local row = new("Frame", {Size = UDim2.new(1, 0, 0, 46), BackgroundColor3 = Color3.fromRGB(24, 24, 32), BorderSizePixel = 0, LayoutOrder = rowOrder}, ui.list)
