@@ -44,7 +44,7 @@ BOT_TOKEN = os.environ["BOT_API_TOKEN"]
 # Discord Logs Bot
 DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
 DISCORD_PUBLIC_KEY = os.environ.get("DISCORD_PUBLIC_KEY", "").strip()
-
+DISCORD_LOGS_CLIENT_ID = os.environ.get("DISCORD_LOGS_CLIENT_ID", "").strip()
 DISCORD_LOG_CHANNELS = {
     "og": os.environ.get("DISCORD_OG_CHANNEL", ""),
     "peak": os.environ.get("DISCORD_PEAK_CHANNEL", ""),
@@ -549,10 +549,11 @@ async def send_discord_dm(discord_id, title, description, color):
 # ---------------- Discord Slash Commands ----------------
 
 async def register_check_balance_command():
-    if not DISCORD_BOT_TOKEN or not DISCORD_LOGS_CLIENT_ID:
-        DISCORD_LOGS_CLIENT_ID = os.environ.get("DISCORD_LOGS_CLIENT_ID", "").strip()
-        logger.warning("Missing Discord credentials")
-        return
+
+if not DISCORD_BOT_TOKEN or not DISCORD_LOGS_CLIENT_ID:
+    logger.warning("Missing Discord Logs bot credentials")
+    return
+
 
     url = f"{DISCORD_API}/applications/{DISCORD_LOGS_CLIENT_ID}/commands"
     headers = {"Authorization": f"Bot {DISCORD_BOT_TOKEN}"}
