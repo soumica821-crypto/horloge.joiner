@@ -569,6 +569,7 @@ async def register_check_balance_command():
 
     async with httpx.AsyncClient(timeout=15) as hc:
         response = await hc.get(url, headers=headers)
+        logger.error("Discord response: %s", response.text)
         response.raise_for_status()
         existing = next(
             (c for c in response.json() if c["name"] == "check_balance"),
