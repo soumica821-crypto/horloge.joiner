@@ -549,11 +549,9 @@ async def send_discord_dm(discord_id, title, description, color):
 # ---------------- Discord Slash Commands ----------------
 
 async def register_check_balance_command():
-
-if not DISCORD_BOT_TOKEN or not DISCORD_LOGS_CLIENT_ID:
-    logger.warning("Missing Discord Logs bot credentials")
-    return
-
+    if not DISCORD_BOT_TOKEN or not DISCORD_LOGS_CLIENT_ID:
+        logger.warning("Missing Discord Logs bot credentials")
+        return
 
     url = f"{DISCORD_API}/applications/{DISCORD_LOGS_CLIENT_ID}/commands"
     headers = {"Authorization": f"Bot {DISCORD_BOT_TOKEN}"}
