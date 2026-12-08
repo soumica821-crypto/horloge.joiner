@@ -1143,7 +1143,9 @@ async def startup():
 
     discord_log_worker_task = asyncio.create_task(discord_log_worker())
     
+
 app.include_router(api)
+
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
@@ -1151,12 +1153,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
 
 
-    
-    
-    @app.on_event("shutdown")
+@app.on_event("shutdown")
 async def shutdown_db_client():
     if discord_log_worker_task:
         discord_log_worker_task.cancel()
@@ -1167,9 +1171,3 @@ async def shutdown_db_client():
             pass
 
     client.close()
-    
-    
-    
- 
-    
- 
