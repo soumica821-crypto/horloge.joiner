@@ -158,37 +158,39 @@ if ok and res and res.StatusCode == 200 and res.Body then
     return nil
 end
 
+
 local function brainrotPic(parent, name, url)
-    local box = new("Frame", {Size = UDim2.fromOffset(38, 38), Position = UDim2.fromOffset(4, 4), BackgroundColor3 = Color3.fromRGB(16, 16, 22), BorderSizePixel = 0}, parent)
+    local box = new("Frame", {
+        Size = UDim2.fromOffset(38, 38),
+        Position = UDim2.fromOffset(4, 4),
+        BackgroundColor3 = Color3.fromRGB(16, 16, 22),
+        BorderSizePixel = 0
+    }, parent)
+
     corner(box, 8)
-    local model
-    pcall(function() model = ReplicatedStorage.Models.Animals:FindFirstChild(name) end)
-    if model then
-        local ok = pcall(function()
-            local vp = new("ViewportFrame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Ambient = Color3.fromRGB(200, 200, 200), LightColor = Color3.new(1, 1, 1)}, box)
-            local clone = model:Clone()
-            clone.Parent = vp
-            local cf, size = clone:GetBoundingBox()
-            local cam = new("Camera", {FieldOfView = 40}, vp)
-            local dist = math.max(size.X, size.Y, size.Z) * 1.6
-            cam.CFrame = CFrame.new(cf.Position + cf.LookVector * dist + Vector3.new(0, size.Y * 0.15, 0), cf.Position)
-            vp.CurrentCamera = cam
-        end)
-        
-        
-        if ok then
-    print("[IMAGE] Viewport créé pour", name)
-    return
-end
-print("[IMAGE] Viewport impossible, essai URL pour", name)
-        
-        
-    end
+
     task.spawn(function()
+        if not url or url == "" then
+            warn("[IMAGE] URL manquante pour :", name)
+            return
+        end
+
         local asset = webImage(url)
-        if asset then new("ImageLabel", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = asset, ScaleType = Enum.ScaleType.Fit}, box) end
+
+        if asset then
+            new("ImageLabel", {
+                Size = UDim2.fromScale(1, 1),
+                BackgroundTransparency = 1,
+                Image = asset,
+                ScaleType = Enum.ScaleType.Fit
+            }, box)
+            print("[IMAGE OK]", name)
+        else
+            warn("[IMAGE ECHEC]", name, url)
+        end
     end)
 end
+
 
 local rowOrder = 0
 local function addRow(ui, text, color, btnText, onClick, name, image)
