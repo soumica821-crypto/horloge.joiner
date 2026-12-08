@@ -359,8 +359,23 @@ async def purchase(body: Purchase, user=Depends(current_user)):
         await db.slots.insert_one({"id": str(uuid.uuid4()), "user_id": user["id"], "division": body.division,
                                    "started_at": now(), "expires_at": now() + timedelta(hours=body.hours),
                                    "rented_to": None, "rent_until": None})
+}
+
+
+
+
     await add_tx(user["id"], "purchase", -cost, f"{d['name']} slot · {body.hours}h")
+
+    await send_discord_dm(
+        user.get("discord_id"),
+        "You bought a slot!",
+        f"Your key is active! Your {d['name']} slot is now active for {body.hours} hours.",
+        0x57F287
+    )
+
     return {"ok": True, "cost": cost}
+
+
 
 # ---------------- Key ----------------
 @api.post("/key/reset-hwid")
