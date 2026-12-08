@@ -509,13 +509,12 @@ async def insert_log(name, mutation, job_id, place_id, players, generation="", s
            "tier": tier, "job_id": job_id, "place_id": place_id or PLACE_ID, "players": players,
            "source": source, "created_at": now()}
     
-    
+
     await db.logs.insert_one(doc)
 
-await send_discord_log(doc)
+    await send_discord_log(doc)
 
-return doc
-    
+    return doc
     
     
 
