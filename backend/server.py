@@ -29,6 +29,8 @@ import lua_scripts  # noqa: E402
 client = AsyncIOMotorClient(os.environ["MONGO_URL"], tz_aware=True)
 db = client[os.environ["DB_NAME"]]
 
+expiration_worker_task = None
+
 JWT_SECRET = os.environ["JWT_SECRET"]
 OWNER_DISCORD_ID = os.environ["OWNER_DISCORD_ID"]
 
@@ -1360,7 +1362,6 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 
-
 @app.on_event("shutdown")
 async def shutdown_db_client():
     if discord_log_worker_task:
@@ -1371,4 +1372,12 @@ async def shutdown_db_client():
         except asyncio.CancelledError:
             pass
 
-    client.close()
+    if expiration_worker_task:
+        expiration_worker_task.cancel()
+
+        try:
+            await expiration_worker_task
+        except asyncio.CancelledError:
+            pass
+
+    await client.close()
