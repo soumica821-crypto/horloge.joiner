@@ -1424,7 +1424,7 @@ async def startup():
     await db.slots.create_index("expires_at")
     await db.giftcards.create_index("code", unique=True)
     await db.oauth_states.create_index("expires_at", expireAfterSeconds=0)
-
+    await register_check_balance_command()
     discord_log_worker_task = asyncio.create_task(discord_log_worker())
     expiration_worker_task = asyncio.create_task(expiration_worker())
 
