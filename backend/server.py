@@ -1522,8 +1522,6 @@ async def revoke_slot(sid: str, user=Depends(admin_user)):
 async def startup():
     global discord_log_worker_task, expiration_worker_task
 
-_worker_task = asyncio.create_task(expiration_worker())
-
     await db.users.create_index("id", unique=True)
     await db.users.create_index("discord_id", unique=True)
     await db.logs.create_index("created_at")
