@@ -595,6 +595,109 @@ async def register_check_balance_command():
 
 
 
+@app.post("/discord/interactions")
+async def discord_interactions(request: Request):
+    signature = request.headers.get("X-Signature-Ed25519")
+    timestamp = request.headers.get("X-Signature-Timestamp")
+
+    if not DISCORD_PUBLIC_KEY or not signature or not timestamp:
+        raise HTTPException(401, "Invalid Discord signature")
+
+    body = await request.body()
+
+    try:
+        verify_key = VerifyKey(bytes.fromhex(DISCORD_PUBLIC_KEY))
+        verify_key.verify(
+            timestamp.encode() + body,
+            bytes.fromhex(signature)
+        )
+    except (BadSignatureError, ValueError):
+        raise HTTPException(401, "Invalid Discord signature")
+
+    interaction = await request.json()
+
+    # Discord verification
+    if interaction.get("type") == 1:
+        return {"type": 1}
+
+    if interaction.get("type") != 2:
+        return {"type": 4, "data": {"content": "Unsupported interaction.", "flags": 64}}
+
+    data = interaction.get("data", {})
+
+    if data.get("name") != "check_balance":
+        return {"type": 4, "data": {"content": "Unknown command.", "flags": 64}}
+
+    # Only the site owner can use this command
+    executor_id = (
+        interaction.get("member", {}).get("user", {}).get("id")
+        or interaction.get("user", {}).get("id")
+    )
+
+    if executor_id != OWNER_DISCORD_ID:
+        return {
+            "type": 4,
+            "data": {
+                "content": "You are not allowed to use this command.",
+                "flags": 64
+            }
+        }
+
+    options = data.get("options", [])
+    target_id = next(
+        (x["value"] for x in options if x.get("name") == "user_id"),
+        None
+    )
+
+    if not target_id or not str(target_id).isdigit():
+        return {
+            "type": 4,
+            "data": {
+                "content": "Please provide a valid Discord user ID.",
+                "flags": 64
+            }
+        }
+
+    target = await db.users.find_one(
+        {"discord_id": str(target_id)},
+        {
+            "_id": 0,
+            "username": 1,
+            "display_name": 1,
+            "balance": 1,
+            "discord_id": 1
+        }
+    )
+
+    if not target:
+        return {
+            "type": 4,
+            "data": {
+                "content": "This user does not have an account on Horloge Joiner.",
+                "flags": 64
+            }
+        }
+
+    balance = float(target.get("balance", 0) or 0)
+    username = target.get("display_name") or target.get("username") or "Unknown"
+
+    return {
+        "type": 4,
+        "data": {
+            "flags": 64,
+            "embeds": [{
+                "title": "Balance Check",
+                "color": 0x57F287,
+                "fields": [
+                    {"name": "User", "value": username, "inline": True},
+                    {"name": "Discord ID", "value": str(target["discord_id"]), "inline": True},
+                    {"name": "Balance", "value": f"${balance:.2f}", "inline": False}
+                ],
+                "footer": {"text": "Horloge Joiner"}
+            }]
+        }
+    }
+
 
 
 
