@@ -11,65 +11,14 @@ local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and 
 local API = "__API__"
 local PINK, GREY, GREEN, RED = Color3.fromRGB(255, 42, 133), Color3.fromRGB(160, 160, 171), Color3.fromRGB(52, 211, 153), Color3.fromRGB(248, 113, 113)
 
-local function openExternalUrl(url)
-    local candidates = {
-        open_url,
-        openurl,
-        openbrowser,
-        open_browser,
-        shell_open,
-        shellopen,
-        syn and syn.open_browser,
-        syn and syn.open_url,
-        fluxus and fluxus.open_url,
-        krnl and krnl.open_url,
-        delta and delta.open_url,
-        codex and codex.open_url,
-        arceus and arceus.open_url,
-        solara and solara.open_url,
-        awp and awp.open_url,
-        zenith and zenith.open_url
-    }
-    for _, fn in ipairs(candidates) do
-        if type(fn) == "function" then
-            local ok, res = pcall(fn, url)
-            if ok and res ~= false then
-                return true
-            end
-        end
-    end
-    return false
-end
-
-local function copyExternalLink(url)
-    local clipFn = setclipboard or toclipboard or (syn and syn.write_clipboard)
-    if type(clipFn) == "function" then
-        pcall(clipFn, url)
-        return true
-    end
-    return false
-end
-
 local function launchTarget(placeId, jobId)
     local pid = tonumber(placeId) or game.PlaceId
     local jid = tostring(jobId or "")
-    local url
     if jid ~= "" then
-        url = ("roblox://experiences/start?placeId=%d&gameInstanceId=%s"):format(pid, HttpService:UrlEncode(jid))
-        if openExternalUrl(url) then
-            return true
-        end
-        copyExternalLink(url)
-        local ok = pcall(function()
+        return pcall(function()
             TeleportService:TeleportToPlaceInstance(pid, jid, LP)
         end)
-        return ok
     end
-    url = ("roblox://experiences/start?placeId=%d"):format(pid)
-    if openExternalUrl(url) then
-        return true
-    end
-    copyExternalLink(url)
     return pcall(function()
         TeleportService:Teleport(pid, LP)
     end)
@@ -96,14 +45,25 @@ local function isHwidResetError(errStr)
     return string.find(low, "hwid", 1, true) ~= nil or string.find(low, "reset", 1, true) ~= nil
 end
 
+local function forceKick(reason)
+    local msg = tostring(reason or "Reset HWID failed - please reset HWID on the website")
+    if LP then
+        pcall(function() LP:Kick(msg) end)
+    end
+    task.wait(0.15)
+    if LP and LP.Parent then
+        pcall(function() game:Shutdown() end)
+    end
+end
+
 local function handleAuthError(ui, errStr)
     local msg = tostring(errStr)
-    ui.status.Text, ui.status.TextColor3 = "Auth failed: " .. msg, RED
+    if ui and ui.status then
+        ui.status.Text, ui.status.TextColor3 = "Auth failed: " .. msg, RED
+    end
     triggerExperience(ui, RED)
     if isHwidResetError(msg) then
-        pcall(function()
-            LP:Kick("Reset HWID failed: please reset your HWID on the website (" .. msg .. ")")
-        end)
+        forceKick("Reset HWID failed - please reset HWID on the website (" .. msg .. ")")
         return true
     end
     return false
@@ -335,3 +295,159 @@ local function hop()
     end
 end
 '''
+
+CLIENT = COMMON + r'''
+local KEY = (getgenv and getgenv().script_key) or script_key
+local HWID = getHwid()
+local ui = buildUI("Horloge Joiner")
+local auth, err = call("POST", "/script/auth", {key = KEY, hwid = HWID})
+if not auth then
+    ui.button.Text = "Get a slot on the website"
+    handleAuthError(ui, err)
+    return
+end
+triggerExperience(ui, GREEN)
+local autoJoin = auth.auto_join
+ui.status.Text, ui.status.TextColor3 = "Connected as " .. auth.username .. " - waiting for logs...", GREEN
+ui.stats.Text = "Divisions: " .. table.concat(auth.divisions, ", ")
+local function refreshBtn()
+    ui.button.Text = autoJoin and "AUTO JOIN: ON" or "AUTO JOIN: OFF"
+    ui.button.BackgroundColor3 = autoJoin and PINK or Color3.fromRGB(40, 40, 50)
+end
+refreshBtn()
+ui.button.MouseButton1Click:Connect(function()
+    local r = call("POST", "/script/settings", {key = KEY, hwid = HWID, auto_join = not autoJoin})
+    if r then autoJoin = r.auto_join; refreshBtn() end
+end)
+
+local joiningUntil = 0
+local function join(log)
+    if tick() < joiningUntil then return end
+    joiningUntil = tick() + 8
+    ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), PINK
+    launchTarget(log.place_id, log.job_id)
+end
+TeleportService.TeleportInitFailed:Connect(function(_, result)
+    joiningUntil = 0
+    ui.status.Text, ui.status.TextColor3 = "Join failed (" .. tostring(result) .. ") - waiting next log", RED
+end)
+
+if auth.self_bot then
+    task.spawn(function()
+        local found = scan()
+        if #found > 0 then call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found}) end
+    end)
+end
+
+local TIER_COLORS = {og = Color3.fromRGB(255, 59, 59), peak = Color3.fromRGB(255, 212, 0), high = Color3.fromRGB(180, 92, 255), mid = PINK}
+local since, seen = auth.server_time, {}
+while true do
+    local data = call("POST", "/script/poll", {key = KEY, hwid = HWID, since = since})
+    if data then
+        since = data.server_time
+        local best
+        for _, log in ipairs(data.logs) do
+            if not seen[log.id] and log.job_id ~= game.JobId then
+                seen[log.id] = true
+                addRow(ui, ("%s [%s] %s"):format(log.name, log.mutation, log.value_text), TIER_COLORS[log.tier], "JOIN", function() joiningUntil = 0; join(log) end, log.name, log.image)
+                if not best then best = log end
+            end
+        end
+        if best and autoJoin then join(best) end
+    end
+    task.wait(1)
+end
+'''
+
+OWNER_SELFBOT = COMMON + r'''
+local KEY = (getgenv and getgenv().script_key) or script_key
+local HWID = getHwid()
+local LOADER = 'getgenv().script_key="' .. tostring(KEY) .. '"; loadstring(game:HttpGet("' .. API .. '/script/selfbot.lua"))()'
+local ui = buildUI("Horloge Self Bot")
+local st, err = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
+if not st then
+    handleAuthError(ui, err)
+    return
+end
+triggerExperience(ui, GREEN)
+local enabled, running, queued = st.enabled, false, false
+local function setStatus(t, c) ui.status.Text, ui.status.TextColor3 = t, c or GREY end
+local function setStats(s) ui.stats.Text = ("Servers scanned: %d  |  Brainrots shared: %d"):format(s.runs or 0, s.logged or 0) end
+local function refreshBtn()
+    ui.button.Text = enabled and "STOP SELF BOT" or "START SELF BOT"
+    ui.button.BackgroundColor3 = enabled and Color3.fromRGB(70, 20, 32) or PINK
+end
+setStats(st)
+refreshBtn()
+
+TeleportService.TeleportInitFailed:Connect(function(_, result)
+    setStatus("Hop failed (" .. tostring(result) .. "), retrying...", RED)
+end)
+
+local cycle
+cycle = function()
+    if running then return end
+    running = true
+    while enabled do
+        setStatus("Scanning server " .. string.sub(game.JobId, 1, 8) .. "...", PINK)
+        local found, took = deepScan()
+        local r, e = call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found, selfbot = true})
+        for _, b in ipairs(found) do
+            addRow(ui, ("%s [%s] %s"):format(b.name, b.mutation, b.generation), Color3.new(1, 1, 1), nil, nil, b.name)
+        end
+        if r then
+            setStats(r)
+            setStatus(("%d brainrots scanned, %d shared in %.1fs -> hopping"):format(#found, r.inserted, took), GREEN)
+        else
+            setStatus("Report failed: " .. tostring(e), RED)
+        end
+        local s2 = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
+        if s2 then enabled = s2.enabled end
+        if not enabled then break end
+        if qot and not queued then queued = true; qot(LOADER) end
+        pcall(hop)
+        task.wait(6)
+        local s3 = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
+        if s3 then enabled = s3.enabled end
+    end
+    running = false
+    setStatus("Self bot stopped. Press START to run.", GREY)
+    refreshBtn()
+end
+
+ui.button.MouseButton1Click:Connect(function()
+    local r = call("POST", "/script/selfbot/set", {key = KEY, hwid = HWID, enabled = not enabled})
+    if r then
+        enabled = r.enabled
+        refreshBtn()
+        if enabled then task.spawn(cycle) end
+    end
+end)
+
+if enabled then
+    task.spawn(cycle)
+else
+    setStatus("Self bot stopped. Press START to run.", GREY)
+end
+'''
+
+BOT = COMMON + r'''
+local TOKEN = "__BOT_TOKEN__"
+local LOADER = 'loadstring(game:HttpGet("' .. API .. '/script/bot.lua?token=' .. TOKEN .. '"))()'
+local ui = buildUI("Horloge Bot")
+local queued = false
+TeleportService.TeleportInitFailed:Connect(function() ui.status.Text = "Hop failed, retrying..." end)
+while true do
+    ui.status.Text = "Scanning..."
+    local found, took = deepScan()
+    local r = call("POST", "/logs/ingest", {job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found}, {["X-Bot-Token"] = TOKEN})
+    ui.status.Text = ("%d scanned, %d shared in %.1fs -> hopping"):format(#found, r and r.inserted or 0, took)
+    if qot and not queued then queued = true; qot(LOADER) end
+    pcall(hop)
+    task.wait(6)
+end
+'''
+
+
+def render(template: str, api: str, bot_token: str = "") -> str:
+    return template.replace("__API__", api).replace("__BOT_TOKEN__", bot_token)
