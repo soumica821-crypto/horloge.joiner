@@ -359,7 +359,7 @@ async def purchase(body: Purchase, user=Depends(current_user)):
         await db.slots.insert_one({"id": str(uuid.uuid4()), "user_id": user["id"], "division": body.division,
                                    "started_at": now(), "expires_at": now() + timedelta(hours=body.hours),
                                    "rented_to": None, "rent_until": None})
-}
+
 
 
 
