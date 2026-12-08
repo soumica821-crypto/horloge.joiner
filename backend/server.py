@@ -882,6 +882,12 @@ async def insert_log(name, mutation, job_id, place_id, players, generation="", s
     if name.strip().lower() in [x.lower() for x in s["global_blacklist"]]:
         return None
     tier = tier_for(rarity, value)
+    
+    logger.info(
+    "BRAINROT DEBUG | name=%s | generation=%s | rarity=%s | value=%s | tier=%s",
+    name, generation, rarity, value, tier
+    )
+    
     if rarity != "OG" and value < s["min_log_value"]:
         return None
     dup = {"job_id": job_id, "name": b["name"] if b else name.strip(), "mutation": mutation,
