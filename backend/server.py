@@ -472,6 +472,69 @@ async def send_discord_log(log):
 
 
 
+async def discord_log_worker():
+    async with httpx.AsyncClient(timeout=15) as hc:
+        while True:
+            channel_id, embed = await discord_log_queue.get()
+
+            try:
+                attempts = 0
+
+                while True:
+                    try:
+                        response = await hc.post(
+                            f"{DISCORD_API}/channels/{channel_id}/messages",
+                            headers={
+                                "Authorization": f"Bot {DISCORD_BOT_TOKEN}"
+                            },
+                            json={
+                                "embeds": [embed],
+                                "allowed_mentions": {"parse": []}
+                            }
+                        )
+
+                        if response.status_code == 429:
+                            try:
+                                retry_after = float(
+                                    response.json().get("retry_after", 3)
+                                )
+                            except (ValueError, TypeError):
+                                retry_after = 3
+
+                            logger.warning(
+                                "Discord rate limit: waiting %.2f seconds",
+                                retry_after
+                            )
+                            await asyncio.sleep(max(retry_after, 1))
+                            continue
+
+                        response.raise_for_status()
+                        logger.info("Discord log sent successfully")
+                        break
+
+                    except httpx.HTTPStatusError as exc:
+                        logger.error(
+                            "Discord error: %s - %s",
+                            exc.response.status_code,
+                            exc.response.text[:300]
+                        )
+                        break
+
+                    except httpx.RequestError:
+                        attempts += 1
+                        logger.exception("Discord connection error")
+
+                        if attempts >= 3:
+                            logger.error("Notification abandoned after 3 attempts")
+                            break
+
+                        await asyncio.sleep(3)
+
+                await asyncio.sleep(3)
+
+            finally:
+                discord_log_queue.task_done()
+
 
 
 
