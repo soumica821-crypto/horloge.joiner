@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import uuid
@@ -94,6 +95,11 @@ DEFAULT_SETTINGS = {"system_frozen": False, "frozen_divisions": [], "whitelist_o
 app = FastAPI()
 api = APIRouter(prefix="/api")
 logger = logging.getLogger("horloge")
+
+discord_log_queue = asyncio.Queue()
+discord_log_worker_task = None
+
+
 
 def now():
     return datetime.now(timezone.utc)
@@ -425,7 +431,6 @@ async def set_filters(body: Filters, user=Depends(current_user)):
     return body.model_dump()
 
 # ---------------- Logs ----------------
-
 async def send_discord_log(log):
     if not DISCORD_BOT_TOKEN:
         logger.warning("Discord bot token is not configured")
@@ -457,16 +462,7 @@ async def send_discord_log(log):
     if log.get("image"):
         embed["thumbnail"] = {"url": log["image"]}
 
-    try:
-        async with httpx.AsyncClient(timeout=10) as hc:
-            response = await hc.post(
-                f"{DISCORD_API}/channels/{channel_id}/messages",
-                headers={"Authorization": f"Bot {DISCORD_BOT_TOKEN}"},
-                json={"embeds": [embed], "allowed_mentions": {"parse": []}}
-            )
-            response.raise_for_status()
-    except Exception:
-        logger.exception("Discord notification failed for tier %s", tier)
+    await discord_log_queue.put((channel_id, embed))
 
 
 
@@ -1136,6 +1132,8 @@ async def revoke_slot(sid: str, user=Depends(admin_user)):
 
 @app.on_event("startup")
 async def startup():
+    global discord_log_worker_task
+
     await db.users.create_index("id", unique=True)
     await db.users.create_index("discord_id", unique=True)
     await db.logs.create_index("created_at")
@@ -1143,6 +1141,8 @@ async def startup():
     await db.giftcards.create_index("code", unique=True)
     await db.oauth_states.create_index("expires_at", expireAfterSeconds=0)
 
+    discord_log_worker_task = asyncio.create_task(discord_log_worker())
+    
 app.include_router(api)
 app.add_middleware(
     CORSMiddleware,
@@ -1153,12 +1153,20 @@ app.add_middleware(
 )
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
-@app.on_event("shutdown")
+
+    
+    
+    @app.on_event("shutdown")
 async def shutdown_db_client():
+    if discord_log_worker_task:
+        discord_log_worker_task.cancel()
+
+        try:
+            await discord_log_worker_task
+        except asyncio.CancelledError:
+            pass
+
     client.close()
-    
-    
-    
     
     
     
