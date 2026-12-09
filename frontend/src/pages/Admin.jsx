@@ -56,6 +56,9 @@ export default function Admin() {
         <TabsContent value="users" className="mt-6"><UsersPanel /></TabsContent>
         <TabsContent value="blacklist" className="mt-6"><BlacklistPanel o={o} reload={load} /></TabsContent>
         <TabsContent value="slots" className="mt-6"><SlotsPanel /></TabsContent>
+        <TabsContent value="brainrots" className="mt-6">
+        <BrainrotSelectionPanel o={o} reload={load} />
+        </TabsContent>
       </Tabs>
     </div>
   );
