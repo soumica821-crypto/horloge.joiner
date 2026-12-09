@@ -45,7 +45,7 @@ export default function Admin() {
       </div>
       <Tabs defaultValue="selfbot">
         <TabsList className="h-auto flex-wrap gap-1 rounded-2xl border border-white/5 bg-white/[0.03] p-1.5">
-          {[["selfbot", "Self Bot"], ["system", "System & Bots"], ["gift", "Gift Cards"], ["users", "Users & Whitelist"], ["blacklist", "Brainrot Blacklist"], ["slots", "Slots"]].map(([v, l]) => (
+          {[["selfbot", "Self Bot"], ["system", "System & Bots"], ["gift", "Gift Cards"], ["users", "Users & Whitelist"], ["blacklist", "Brainrot Blacklist"],["slots", "Slots"], ["brainrots", "Brainrot Selection"]].map(([v, l]) => (
             <TabsTrigger key={v} value={v} data-testid={`admin-tab-${v}`}
               className="rounded-xl px-4 py-2.5 data-[state=active]:bg-[#FF2A85]/15 data-[state=active]:text-white">{l}</TabsTrigger>
           ))}
