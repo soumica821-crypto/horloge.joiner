@@ -95,10 +95,19 @@ DIVISIONS = {
 MAX_HOURS = 24
 MAX_RENT_PRICE = 5.25
 
-"division_brainrot_tiers": {
-    "king": {"og": [], "peak": [], "high": [], "mid": [], "low": []},
-    "slave": {"og": [], "peak": [], "high": [], "mid": [], "low": []},
-    "russian": {"og": [], "peak": [], "high": [], "mid": [], "low": []}
+DEFAULT_SETTINGS = {
+    "system_frozen": False,
+    "frozen_divisions": [],
+    "whitelist_only": False,
+    "global_blacklist": [],
+    "discord_invite": "",
+    "owner_selfbot": False,
+    "min_log_value": 0,
+    "division_brainrot_tiers": {
+        "king": {"og": [], "peak": [], "high": [], "mid": [], "low": []},
+        "slave": {"og": [], "peak": [], "high": [], "mid": [], "low": []},
+        "russian": {"og": [], "peak": [], "high": [], "mid": [], "low": []}
+    }
 }
 
 
@@ -1608,8 +1617,6 @@ async def update_settings(body: SettingsIn, user=Depends(admin_user)):
 
     return await get_settings()
 
-
-    return await get_settings()
 
 @api.get("/admin/users")
 async def admin_users(user=Depends(admin_user)):
