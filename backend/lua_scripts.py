@@ -26,7 +26,8 @@ local ALARM_DURATION = 6
 
 local configState = {
     alarmEnabled = true,
-    soundId = DEFAULT_SOUND_ID
+    soundId = DEFAULT_SOUND_ID,
+    hasCustomCode = false
 }
 
 local function normalizeSoundId(raw)
@@ -43,7 +44,8 @@ local function saveLocalConfig()
     pcall(function()
         writefile(CONFIG_FILE, HttpService:JSONEncode({
             alarmEnabled = configState.alarmEnabled,
-            soundId = configState.soundId
+            soundId = configState.soundId,
+            hasCustomCode = configState.hasCustomCode
         }))
     end)
 end
@@ -55,6 +57,9 @@ local function loadLocalConfig()
         if type(decoded) == "table" then
             if type(decoded.alarmEnabled) == "boolean" then
                 configState.alarmEnabled = decoded.alarmEnabled
+            end
+            if type(decoded.hasCustomCode) == "boolean" then
+                configState.hasCustomCode = decoded.hasCustomCode
             end
             if decoded.soundId then
                 configState.soundId = normalizeSoundId(decoded.soundId)
@@ -473,7 +478,7 @@ local function buildUI(title, onResetLogs)
         Size = UDim2.new(1, -24, 0, 22),
         Position = UDim2.fromOffset(12, 152),
         BackgroundTransparency = 1,
-        Text = "Current code: " .. string.match(configState.soundId, "(%d+)"),
+        Text = configState.hasCustomCode and "Song code: Hidden (Custom)" or "Song code: Hidden (Default)",
         Font = Enum.Font.Gotham,
         TextSize = 11,
         TextColor3 = GREY,
@@ -498,10 +503,10 @@ local function buildUI(title, onResetLogs)
         if raw == "" then return end
         local normalized = normalizeSoundId(raw)
         configState.soundId = normalized
+        configState.hasCustomCode = true
         soundInput.Text = ""
         alarmSound.SoundId = normalized
-        local codeOnly = string.match(normalized, "(%d+)") or normalized
-        cfgInfo.Text = "Current code: " .. codeOnly
+        cfgInfo.Text = "Song code: Hidden (Custom)"
         cfgInfo.TextColor3 = WHITE
         saveLocalConfig()
     end
