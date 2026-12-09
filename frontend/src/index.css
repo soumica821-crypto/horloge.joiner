@@ -12,19 +12,19 @@
         --card-foreground: 0 0% 100%;
         --popover: 240 17% 6%;
         --popover-foreground: 0 0% 100%;
-        --primary: 334 100% 58%;
+        --primary: 0 0% 100%;
         --primary-foreground: 0 0% 100%;
         --secondary: 240 10% 10%;
         --secondary-foreground: 0 0% 100%;
         --muted: 240 10% 12%;
         --muted-foreground: 240 5% 64%;
-        --accent: 334 100% 58%;
+        --accent: 0 0% 100%;
         --accent-foreground: 0 0% 100%;
         --destructive: 0 84% 60%;
         --destructive-foreground: 0 0% 98%;
         --border: 0 0% 100% / 0.08;
         --input: 0 0% 100% / 0.1;
-        --ring: 334 100% 58%;
+        --ring: 0 0% 100%;
         --radius: 0.9rem;
     }
 }
