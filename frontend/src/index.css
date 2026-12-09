@@ -13,13 +13,13 @@
         --popover: 240 17% 6%;
         --popover-foreground: 0 0% 100%;
         --primary: 0 0% 100%;
-        --primary-foreground: 0 0% 100%;
+        --primary-foreground: 240 17% 2%;
         --secondary: 240 10% 10%;
         --secondary-foreground: 0 0% 100%;
         --muted: 240 10% 12%;
         --muted-foreground: 240 5% 64%;
         --accent: 0 0% 100%;
-        --accent-foreground: 0 0% 100%;
+        --accent-foreground: 240 17% 2%;
         --destructive: 0 84% 60%;
         --destructive-foreground: 0 0% 98%;
         --border: 0 0% 100% / 0.08;
@@ -40,7 +40,7 @@
     }
     ::selection {
         background: #ffffff;
-        color: #fff;
+        color: #000000;
     }
 }
 
@@ -50,8 +50,8 @@
 .app-bg {
     position: fixed; inset: 0; z-index: -2;
     background:
-        radial-gradient(1000px 600px at 85% -10%, rgba(255, 42, 133, 0.18), transparent 60%),
-        radial-gradient(700px 500px at -10% 110%, rgba(225, 0, 90, 0.12), transparent 60%),
+        radial-gradient(1000px 600px at 85% -10%, rgba(255, 255, 255, 0.07), transparent 60%),
+        radial-gradient(700px 500px at -10% 110%, rgba(255, 255, 255, 0.04), transparent 60%),
         #050507;
 }
 .app-bg::after {
@@ -60,8 +60,8 @@
 }
 .clock-ring {
     position: fixed; z-index: -1; right: -220px; top: 120px; width: 640px; height: 640px; border-radius: 9999px;
-    border: 1px solid rgba(255, 42, 133, 0.10);
-    background: repeating-conic-gradient(from 0deg, rgba(255, 42, 133, 0.18) 0deg 0.6deg, transparent 0.6deg 30deg);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: repeating-conic-gradient(from 0deg, rgba(255, 255, 255, 0.12) 0deg 0.6deg, transparent 0.6deg 30deg);
     mask: radial-gradient(circle, transparent 62%, #000 63%, #000 70%, transparent 71%);
     animation: spin 120s linear infinite;
 }
@@ -76,25 +76,25 @@
 }
 .btn-primary {
     background: linear-gradient(135deg, #ffffff 0%, #bdbdbd 100%);
-    color: #fff;
-    box-shadow: 0 8px 30px -10px rgba(255, 255, 255, 0.25);
+    color: #050507;
+    box-shadow: 0 8px 30px -10px rgba(255, 255, 255, 0.20);
     transition: transform 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
 }
-.btn-primary:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 12px 34px -8px rgba(255, 42, 133, 0.75); }
+.btn-primary:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 12px 34px -8px rgba(255, 255, 255, 0.25); }
 .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-ghost {
     background: rgba(255, 255, 255, 0.03);
     border: 1px solid rgba(255, 255, 255, 0.08);
     transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
-.btn-ghost:hover:not(:disabled) { background: rgba(255, 42, 133, 0.08); border-color: rgba(255, 42, 133, 0.35); }
+.btn-ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.25); }
 .btn-ghost:disabled { opacity: 0.4; cursor: not-allowed; }
 .label-xs { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: #a0a0ab; font-weight: 600; }
 
 .fade-up { animation: fadeUp 0.5s ease both; }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .flash-new { animation: flash 1.6s ease; }
-@keyframes flash { 0% { background: rgba(255, 42, 133, 0.25); } 100% { background: transparent; } }
+@keyframes flash { 0% { background: rgba(255, 255, 255, 0.15); } 100% { background: transparent; } }
 
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { scrollbar-width: none; }
