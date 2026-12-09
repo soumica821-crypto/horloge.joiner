@@ -53,6 +53,11 @@ DISCORD_LOG_CHANNELS = {
     "low": os.environ.get("DISCORD_LOW_CHANNEL", ""),
 }
 
+DISCORD_CHANGELOG_CHANNEL_ID = os.environ.get(
+    "DISCORD_CHANGELOG_CHANNEL_ID", ""
+).strip()
+
+
 DISCORD_COLORS = {
     "og": 0xFFD700,
     "peak": 0x9B59B6,
@@ -1537,6 +1542,52 @@ class SettingsIn(BaseModel):
     division_brainrot_tiers: Optional[Dict[str, Dict[str, List[str]]]] = None
 
 
+
+
+
+
+async def send_discord_changelog(changes):
+    if not DISCORD_BOT_TOKEN or not DISCORD_CHANGELOG_CHANNEL_ID:
+        return
+
+    embeds = []
+
+    for change in changes:
+        action = change["action"]
+
+        embeds.append({
+            "title": "🔔 Changement de configuration",
+            "color": 0x2ECC71 if action == "AJOUT" else 0xE74C3C,
+            "fields": [
+                {"name": "Division", "value": change["division"].capitalize(), "inline": True},
+                {"name": "Catégorie", "value": change["tier"].upper(), "inline": True},
+                {"name": "Action", "value": action, "inline": True},
+                {"name": "Brainrot", "value": change["name"], "inline": False}
+            ],
+            "footer": {"text": "Horloge Joiner • Configuration"}
+        })
+
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.post(
+                f"{DISCORD_API}/channels/{DISCORD_CHANGELOG_CHANNEL_ID}/messages",
+                headers={"Authorization": f"Bot {DISCORD_BOT_TOKEN}"},
+                json={
+                    "embeds": embeds[:10],
+                    "allowed_mentions": {"parse": []}
+                }
+            )
+            response.raise_for_status()
+
+    except Exception:
+        logging.exception("Erreur envoi changelog Discord")
+
+
+
+
+
+
+
 @api.put("/admin/settings")
 async def update_settings(body: SettingsIn, user=Depends(admin_user)):
     patch = {
@@ -1545,18 +1596,20 @@ async def update_settings(body: SettingsIn, user=Depends(admin_user)):
         if v is not None
     }
 
+    changes = []
+
     if "division_brainrot_tiers" in patch:
         raw = patch["division_brainrot_tiers"]
         current = await get_settings()
 
         tiers = ("og", "peak", "high", "mid", "low")
 
+        old_config = current.get("division_brainrot_tiers", {})
+
         normalized = {
             division: {
                 tier: list(
-                    current.get("division_brainrot_tiers", {})
-                    .get(division, {})
-                    .get(tier, [])
+                    old_config.get(division, {}).get(tier, [])
                 )
                 for tier in tiers
             }
@@ -1565,29 +1618,17 @@ async def update_settings(body: SettingsIn, user=Depends(admin_user)):
 
         for division, tier_data in raw.items():
             if division not in DIVISIONS:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Division inconnue : {division}"
-                )
+                raise HTTPException(400, f"Division inconnue : {division}")
 
             if not isinstance(tier_data, dict):
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Configuration invalide pour : {division}"
-                )
+                raise HTTPException(400, f"Configuration invalide pour : {division}")
 
             for tier, names in tier_data.items():
                 if tier not in tiers:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Tier inconnu : {tier}"
-                    )
+                    raise HTTPException(400, f"Tier inconnu : {tier}")
 
                 if not isinstance(names, list):
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Liste invalide pour {division}/{tier}"
-                    )
+                    raise HTTPException(400, f"Liste invalide pour {division}/{tier}")
 
                 valid_names = []
 
@@ -1595,10 +1636,7 @@ async def update_settings(body: SettingsIn, user=Depends(admin_user)):
                     brainrot = BY_NAME.get(str(name).strip().lower())
 
                     if not brainrot:
-                        raise HTTPException(
-                            status_code=400,
-                            detail=f"Brainrot inconnu : {name}"
-                        )
+                        raise HTTPException(400, f"Brainrot inconnu : {name}")
 
                     canonical_name = brainrot["name"]
 
@@ -1607,6 +1645,27 @@ async def update_settings(body: SettingsIn, user=Depends(admin_user)):
 
                 normalized[division][tier] = valid_names
 
+        for division in DIVISIONS:
+            for tier in tiers:
+                old_names = set(old_config.get(division, {}).get(tier, []))
+                new_names = set(normalized[division][tier])
+
+                for name in new_names - old_names:
+                    changes.append({
+                        "action": "AJOUT",
+                        "division": division,
+                        "tier": tier,
+                        "name": name
+                    })
+
+                for name in old_names - new_names:
+                    changes.append({
+                        "action": "SUPPRESSION",
+                        "division": division,
+                        "tier": tier,
+                        "name": name
+                    })
+
         patch["division_brainrot_tiers"] = normalized
 
     await db.settings.update_one(
@@ -1614,6 +1673,9 @@ async def update_settings(body: SettingsIn, user=Depends(admin_user)):
         {"$set": patch},
         upsert=True
     )
+
+    if changes:
+        await send_discord_changelog(changes)
 
     return await get_settings()
 
