@@ -1546,41 +1546,54 @@ class SettingsIn(BaseModel):
 
 
 
+
 async def send_discord_changelog(changes):
     if not DISCORD_BOT_TOKEN or not DISCORD_CHANGELOG_CHANNEL_ID:
         return
 
-    embeds = []
+    if not changes:
+        return
+
+    lines = []
 
     for change in changes:
-        action = change["action"]
+        symbol = "+" if change["action"] == "AJOUT" else "-"
+        division = change["division"].capitalize()
+        tier = change["tier"].upper()
+        name = change["name"]
 
-        embeds.append({
-            "title": "🔔 Changement de configuration",
-            "color": 0x2ECC71 if action == "AJOUT" else 0xE74C3C,
-            "fields": [
-                {"name": "Division", "value": change["division"].capitalize(), "inline": True},
-                {"name": "Catégorie", "value": change["tier"].upper(), "inline": True},
-                {"name": "Action", "value": action, "inline": True},
-                {"name": "Brainrot", "value": change["name"], "inline": False}
-            ],
-            "footer": {"text": "Horloge Joiner • Configuration"}
-        })
+        lines.append(
+            f"{symbol} {division} / {tier} : {name}"
+        )
+
+    content = (
+        "Horloge Joiner • Configuration Changelog\n\n"
+        "```diff\n"
+        + "\n".join(lines)
+        + "\n```\n"
+        "@everyone"
+    )
 
     try:
         async with httpx.AsyncClient(timeout=15) as client:
             response = await client.post(
                 f"{DISCORD_API}/channels/{DISCORD_CHANGELOG_CHANNEL_ID}/messages",
-                headers={"Authorization": f"Bot {DISCORD_BOT_TOKEN}"},
+                headers={
+                    "Authorization": f"Bot {DISCORD_BOT_TOKEN}"
+                },
                 json={
-                    "embeds": embeds[:10],
-                    "allowed_mentions": {"parse": []}
+                    "content": content,
+                    "allowed_mentions": {
+                        "parse": ["everyone"]
+                    }
                 }
             )
+
             response.raise_for_status()
 
     except Exception:
-        logging.exception("Erreur envoi changelog Discord")
+        logger.exception("Erreur envoi changelog Discord")
+
 
 
 
