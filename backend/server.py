@@ -8,7 +8,7 @@ import string
 import logging
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
-from typing import List, Optional
+from typing import List, Optional, Dict
 from urllib.parse import urlencode
 from nacl.signing import VerifyKey
 from nacl.exceptions import BadSignatureError
@@ -97,7 +97,7 @@ MAX_RENT_PRICE = 5.25
 DEFAULT_SETTINGS = {"system_frozen": False, "frozen_divisions": [], "whitelist_only": False,
                     "global_blacklist": [], "discord_invite": "", "owner_selfbot": False,
                     "min_log_value": 1_000_000}
-
+                    "division_brainrots": {"king": [], "slave": [], "russian": []},
 app = FastAPI()
 api = APIRouter(prefix="/api")
 logger = logging.getLogger("horloge")
@@ -275,11 +275,8 @@ async def user_access(user):
                         "slot_id": s["id"], "rented": s["user_id"] != user["id"]})
     return out
 
-def allowed_tiers(access):
-    tiers = set()
-    for a in access:
-        tiers.update(DIVISIONS[a["division"]]["tiers"])
-    return tiers
+def allowed_divisions(access):
+    return {a["division"] for a in access}
 
 def public_user(u):
     d = clean(u)
@@ -864,7 +861,19 @@ async def discord_log_worker():
 
 
 
+async def get_brainrot_divisions(name):
+    settings = await get_settings()
+    selected = settings.get("division_brainrots", {})
+    normalized = (name or "").strip().lower()
 
+    return [
+        division
+        for division in DIVISIONS
+        if normalized in {
+            str(x).strip().lower()
+            for x in selected.get(division, [])
+        }
+    ]
 
 
 
@@ -881,6 +890,15 @@ async def insert_log(name, mutation, job_id, place_id, players, generation="", s
     s = await get_settings()
     if name.strip().lower() in [x.lower() for x in s["global_blacklist"]]:
         return None
+        
+        divisions = await get_brainrot_divisions(
+    b["name"] if b else name.strip()
+)
+
+if not divisions:
+    return None
+        
+        
     tier = tier_for(rarity, value)
     
     logger.info(
@@ -896,6 +914,7 @@ async def insert_log(name, mutation, job_id, place_id, players, generation="", s
         return None
     doc = {"id": str(uuid.uuid4()), "name": b["name"] if b else name.strip(), "rarity": rarity,
            "image": b["image"] if b else None, "mutation": mutation, "value": value, "value_text": fmt_value(value),
+            "allowed_divisions": divisions,
            "tier": tier, "job_id": job_id, "place_id": place_id or PLACE_ID, "players": players,
            "source": source, "created_at": now()}
     
@@ -931,19 +950,32 @@ async def ingest(body: Ingest, x_bot_token: Optional[str] = Header(None)):
                                       "scanned": len(body.brainrots), "logged": n, "source": "bot", "created_at": now()})
     return {"inserted": n}
 
-def log_view(log, tiers):
+def log_view(log, divisions):
     d = clean(log)
-    d["locked"] = log["tier"] not in tiers
+
+    allowed = log.get("allowed_divisions")
+
+    # Compatibilité avec les anciens logs
+    if allowed is None:
+        allowed = [
+            division
+            for division, config in DIVISIONS.items()
+            if log.get("tier") in config.get("tiers", [])
+        ]
+
+    d["locked"] = not bool(set(allowed) & set(divisions))
+
     if d["locked"]:
         d["job_id"] = None
+
     return d
 
 @api.get("/logs")
 async def get_logs(limit: int = 60, tier: Optional[str] = None, user=Depends(current_user)):
     q = {"tier": tier} if tier else {}
     logs = await db.logs.find(q, {"_id": 0}).sort("created_at", -1).to_list(min(limit, 200))
-    tiers = allowed_tiers(await user_access(user))
-    return [log_view(x, tiers) for x in logs]
+    divisions = allowed_divisions(await user_access(user))
+    return [ log_view(x, divisions) for x in logs]
 
 @api.get("/logs/recent")
 async def recent_logs():
@@ -1364,7 +1396,7 @@ async def script_poll(body: Poll):
     t = now()
     if not access or s["system_frozen"]:
         return {"logs": [], "auto_join": False, "server_time": t.isoformat()}
-    tiers = allowed_tiers(access)
+    divisions = allowed_divisions(access)
     try:
         since = datetime.fromisoformat(body.since) if body.since else t - timedelta(seconds=8)
     except ValueError:
@@ -1373,8 +1405,20 @@ async def script_poll(body: Poll):
     f = user["filters"]
     bl = {x.lower() for x in f.get("blacklist", [])}
     wl = {x.lower() for x in f.get("whitelist", [])}
-    q = {"created_at": {"$gt": since}, "tier": {"$in": list(tiers)}, "value": {"$gte": f.get("min_value", 0)}}
+    q = {"created_at": {"$gt": since}, "tier": { ""$or": [
+    {"allowed_divisions": {"$in": list(divisions)}},
+    {
+        "allowed_divisions": {"$exists": False},
+        "tier": {"$in": list({
+            tier
+            for division in divisions
+            for tier in DIVISIONS[division]["tiers"]
+        })}
+    }
+],"value": {"$gte": f.get("min_value", 0)}}
     logs = []
+    
+    
     for x in await db.logs.find(q, {"_id": 0}).sort("value", -1).to_list(50):
         n = x["name"].lower()
         if n in bl or (wl and n not in wl):
@@ -1450,7 +1494,7 @@ class SettingsIn(BaseModel):
     discord_invite: Optional[str] = None
     owner_selfbot: Optional[bool] = None
     min_log_value: Optional[float] = None
-
+    division_brainrots: Optional[Dict[str, List[str]]] = None
 @api.put("/admin/settings")
 async def update_settings(body: SettingsIn, user=Depends(admin_user)):
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
