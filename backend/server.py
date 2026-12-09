@@ -1541,8 +1541,55 @@ class SettingsIn(BaseModel):
     division_brainrots: Optional[Dict[str, List[str]]] = None
 @api.put("/admin/settings")
 async def update_settings(body: SettingsIn, user=Depends(admin_user)):
-    patch = {k: v for k, v in body.model_dump().items() if v is not None}
-    await db.settings.update_one({"_id": "global"}, {"$set": patch}, upsert=True)
+    patch = {
+        k: v
+        for k, v in body.model_dump().items()
+        if v is not None
+    }
+
+    if "division_brainrots" in patch:
+        raw = patch["division_brainrots"]
+
+        # Récupérer les sélections déjà enregistrées
+        current = await get_settings()
+        normalized = {
+            division: list(
+                current.get("division_brainrots", {}).get(division, [])
+            )
+            for division in DIVISIONS
+        }
+
+        for division, names in raw.items():
+            if division not in DIVISIONS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Division inconnue : {division}"
+                )
+
+            valid_names = []
+
+            for name in names:
+                brainrot = BY_NAME.get(name.strip().lower())
+
+                if not brainrot:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Brainrot inconnu : {name}"
+                    )
+
+                if brainrot["name"] not in valid_names:
+                    valid_names.append(brainrot["name"])
+
+            normalized[division] = valid_names
+
+        patch["division_brainrots"] = normalized
+
+    await db.settings.update_one(
+        {"_id": "global"},
+        {"$set": patch},
+        upsert=True
+    )
+
     return await get_settings()
 
 @api.get("/admin/users")
