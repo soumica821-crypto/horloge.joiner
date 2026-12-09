@@ -10,11 +10,11 @@ const DIVISIONS = [
 
 export default function BrainrotSelectionPanel({ o, reload }) {
   const [brainrots, setBrainrots] = useState([]);
-  const [selected, setSelected] = useState({
-    king: [],
-    slave: [],
-    russian: [],
-  });
+  const [selected, setSelected] = useState(() => ({
+  king: o.settings?.division_brainrots?.king || [],
+  slave: o.settings?.division_brainrots?.slave || [],
+  russian: o.settings?.division_brainrots?.russian || [],
+}));
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -25,13 +25,7 @@ export default function BrainrotSelectionPanel({ o, reload }) {
       .finally(() => setLoading(false));
   }, []);
 
-  useEffect(() => {
-    setSelected({
-      king: o.settings?.division_brainrots?.king || [],
-      slave: o.settings?.division_brainrots?.slave || [],
-      russian: o.settings?.division_brainrots?.russian || [],
-    });
-  }, [o.settings]);
+  
 
   const filtered = useMemo(() => {
     return brainrots.filter((b) =>
