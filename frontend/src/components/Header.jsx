@@ -1,3 +1,4 @@
+
 import { NavLink, useNavigate } from "react-router-dom";
 import { LogOut, Plus, Shield } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
@@ -15,7 +16,7 @@ const NavItem = ({ to, label, testid }) => (
   <NavLink to={to} end={to === "/"} data-testid={testid}
     className={({ isActive }) =>
       `relative whitespace-nowrap rounded-xl px-3.5 py-2 text-[15px] transition-colors duration-200 ${
-        isActive ? "bg-[#FF2A85]/10 text-[#FF5C9D]" : "text-zinc-300 hover:text-white hover:bg-white/5"}`}>
+        isActive ? "bg-white/10 text-white" : "text-zinc-300 hover:text-white hover:bg-white/5"}`}>
     {label}
   </NavLink>
 );
@@ -39,7 +40,7 @@ export default function Header() {
           <div className="ml-auto flex items-center gap-2 shrink-0 lg:ml-0">
             <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] p-1 pr-1.5">
               <DepositDialog trigger={
-                <button data-testid="header-deposit-btn" className="grid h-8 w-8 place-items-center rounded-full bg-[#FF2A85]/15 text-[#FF5C9D] hover:bg-[#FF2A85]/25 transition-colors">
+                <button data-testid="header-deposit-btn" className="grid h-8 w-8 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20 transition-colors">
                   <Plus className="h-4 w-4" />
                 </button>} />
               <span className="font-semibold text-emerald-400 px-1" data-testid="header-balance">{money(user.balance)}</span>
