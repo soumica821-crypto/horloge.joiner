@@ -5,11 +5,80 @@ local TeleportService = game:GetService("TeleportService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local SoundService = game:GetService("SoundService")
 local LP = Players.LocalPlayer
 local req = (syn and syn.request) or http_request or request or (http and http.request) or (fluxus and fluxus.request) or (krnl and krnl.request)
 local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport) or (krnl and krnl.queue_on_teleport)
 local API = "__API__"
-local PINK, GREY, GREEN, RED = Color3.fromRGB(255, 42, 133), Color3.fromRGB(160, 160, 171), Color3.fromRGB(52, 211, 153), Color3.fromRGB(248, 113, 113)
+
+-- Palette strictement Noir & Blanc
+local BG_DARK = Color3.fromRGB(9, 9, 11)
+local BG_PANEL = Color3.fromRGB(18, 18, 22)
+local BG_ROW = Color3.fromRGB(26, 26, 31)
+local BORDER_COL = Color3.fromRGB(255, 255, 255)
+local WHITE = Color3.fromRGB(255, 255, 255)
+local GREY = Color3.fromRGB(165, 165, 175)
+local DIM_GREY = Color3.fromRGB(95, 95, 105)
+local BTN_SOLID = Color3.fromRGB(245, 245, 248)
+local BTN_DARK = Color3.fromRGB(36, 36, 44)
+
+local DEFAULT_SOUND_ID = "rbxassetid://1837829565"
+local CONFIG_FILE = "horloge_bw_config.json"
+
+local configState = {
+    alarmEnabled = true,
+    soundId = DEFAULT_SOUND_ID
+}
+
+local function normalizeSoundId(raw)
+    local s = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if s == "" then return DEFAULT_SOUND_ID end
+    if string.match(s, "^rbxassetid://%d+$") then return s end
+    local digits = string.match(s, "(%d+)")
+    if digits then return "rbxassetid://" .. digits end
+    return DEFAULT_SOUND_ID
+end
+
+local function saveLocalConfig()
+    if not writefile then return end
+    pcall(function()
+        writefile(CONFIG_FILE, HttpService:JSONEncode({
+            alarmEnabled = configState.alarmEnabled,
+            soundId = configState.soundId
+        }))
+    end)
+end
+
+local function loadLocalConfig()
+    if not (isfile and readfile and isfile(CONFIG_FILE)) then return end
+    pcall(function()
+        local decoded = HttpService:JSONDecode(readfile(CONFIG_FILE))
+        if type(decoded) == "table" then
+            if type(decoded.alarmEnabled) == "boolean" then
+                configState.alarmEnabled = decoded.alarmEnabled
+            end
+            if decoded.soundId then
+                configState.soundId = normalizeSoundId(decoded.soundId)
+            end
+        end
+    end)
+end
+loadLocalConfig()
+
+local alarmSound = Instance.new("Sound")
+alarmSound.Name = "HorlogeAlarmSound"
+alarmSound.SoundId = configState.soundId
+alarmSound.Volume = 0.85
+alarmSound.Parent = SoundService
+
+local function playAlarm(force)
+    if not force and not configState.alarmEnabled then return end
+    pcall(function()
+        alarmSound.SoundId = normalizeSoundId(configState.soundId)
+        alarmSound.TimePosition = 0
+        alarmSound:Play()
+    end)
+end
 
 local function launchTarget(placeId, jobId)
     local pid = tonumber(placeId) or game.PlaceId
@@ -29,11 +98,11 @@ local function triggerExperience(ui, accentColor)
         local stroke = ui.main:FindFirstChildOfClass("UIStroke")
         if stroke then
             local origColor = stroke.Color
-            stroke.Color = accentColor or PINK
-            TweenService:Create(stroke, TweenInfo.new(0.25), {Thickness = 2.5, Transparency = 0.1}):Play()
-            task.delay(1.2, function()
+            stroke.Color = accentColor or WHITE
+            TweenService:Create(stroke, TweenInfo.new(0.22), {Thickness = 2, Transparency = 0.05}):Play()
+            task.delay(0.9, function()
                 if stroke and stroke.Parent then
-                    TweenService:Create(stroke, TweenInfo.new(0.4), {Thickness = 1, Transparency = 0.55, Color = origColor}):Play()
+                    TweenService:Create(stroke, TweenInfo.new(0.35), {Thickness = 1, Transparency = 0.65, Color = origColor}):Play()
                 end
             end)
         end
@@ -59,9 +128,9 @@ end
 local function handleAuthError(ui, errStr)
     local msg = tostring(errStr)
     if ui and ui.status then
-        ui.status.Text, ui.status.TextColor3 = "Auth failed: " .. msg, RED
+        ui.status.Text, ui.status.TextColor3 = "Auth failed: " .. msg, WHITE
     end
-    triggerExperience(ui, RED)
+    triggerExperience(ui, WHITE)
     if isHwidResetError(msg) then
         forceKick("Reset HWID failed - please reset HWID on the website (" .. msg .. ")")
         return true
@@ -97,7 +166,7 @@ local function new(class, props, parent)
 end
 
 local function corner(o, r)
-    new("UICorner", {CornerRadius = UDim.new(0, r or 10)}, o)
+    new("UICorner", {CornerRadius = UDim.new(0, r or 6)}, o)
 end
 
 local function guiParent()
@@ -108,34 +177,381 @@ local function guiParent()
     return LP:WaitForChild("PlayerGui")
 end
 
-local function buildUI(title)
+local PANEL_W, PANEL_H = 560, 340
+local MINI_W, MINI_H = 560, 62
+
+local function buildUI(title, onResetLogs)
     local parent = guiParent()
     local old = parent:FindFirstChild("HorlogeJoinerUI")
     if old then old:Destroy() end
-    local sg = new("ScreenGui", {Name = "HorlogeJoinerUI", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999})
+
+    local sg = new("ScreenGui", {
+        Name = "HorlogeJoinerUI",
+        ResetOnSpawn = false,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        DisplayOrder = 999
+    })
     pcall(function() if syn and syn.protect_gui then syn.protect_gui(sg) end end)
     if not pcall(function() sg.Parent = parent end) then sg.Parent = LP:WaitForChild("PlayerGui") end
-    local main = new("Frame", {Size = UDim2.fromOffset(390, 440), Position = UDim2.new(0, 24, 0.5, -220), BackgroundColor3 = Color3.fromRGB(10, 10, 14), BorderSizePixel = 0, Active = true, Draggable = true}, sg)
-    corner(main, 14)
-    new("UIStroke", {Color = PINK, Transparency = 0.55, Thickness = 1}, main)
-    new("TextLabel", {Size = UDim2.new(1, -60, 0, 36), Position = UDim2.fromOffset(16, 8), BackgroundTransparency = 1, Text = title, Font = Enum.Font.GothamBlack, TextSize = 18, TextColor3 = PINK, TextXAlignment = Enum.TextXAlignment.Left}, main)
-    local mini = new("TextButton", {Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -42, 0, 12), BackgroundColor3 = Color3.fromRGB(30, 30, 38), Text = "-", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 18, AutoButtonColor = true}, main)
-    corner(mini, 8)
-    local status = new("TextLabel", {Size = UDim2.new(1, -32, 0, 18), Position = UDim2.fromOffset(16, 44), BackgroundTransparency = 1, Text = "Starting...", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = GREY, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd}, main)
-    local stats = new("TextLabel", {Size = UDim2.new(1, -32, 0, 18), Position = UDim2.fromOffset(16, 64), BackgroundTransparency = 1, Text = "", Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = GREY, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd}, main)
-    local button = new("TextButton", {Size = UDim2.new(1, -32, 0, 38), Position = UDim2.fromOffset(16, 90), BackgroundColor3 = PINK, Text = "...", Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = Color3.new(1, 1, 1), AutoButtonColor = true}, main)
-    corner(button, 10)
-    local list = new("ScrollingFrame", {Size = UDim2.new(1, -32, 1, -150), Position = UDim2.fromOffset(16, 138), BackgroundColor3 = Color3.fromRGB(16, 16, 22), BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = PINK, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y}, main)
-    corner(list, 10)
-    new("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, list)
+
+    -- Panel plus carré/rectangulaire et long en noir et blanc
+    local main = new("Frame", {
+        Size = UDim2.fromOffset(PANEL_W, PANEL_H),
+        Position = UDim2.new(0.5, -math.floor(PANEL_W / 2), 0.5, -math.floor(PANEL_H / 2)),
+        BackgroundColor3 = BG_DARK,
+        BorderSizePixel = 0,
+        Active = true,
+        Draggable = true
+    }, sg)
+    corner(main, 6)
+    new("UIStroke", {Color = BORDER_COL, Transparency = 0.65, Thickness = 1}, main)
+
+    -- Header bar
+    local header = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 42),
+        BackgroundColor3 = BG_PANEL,
+        BorderSizePixel = 0
+    }, main)
+    corner(header, 6)
+    new("Frame", {
+        Size = UDim2.new(1, 0, 0, 1),
+        Position = UDim2.new(0, 0, 1, -1),
+        BackgroundColor3 = WHITE,
+        BackgroundTransparency = 0.85,
+        BorderSizePixel = 0
+    }, header)
+
+    new("TextLabel", {
+        Size = UDim2.new(0, 220, 1, 0),
+        Position = UDim2.fromOffset(14, 0),
+        BackgroundTransparency = 1,
+        Text = string.upper(title),
+        Font = Enum.Font.GothamBlack,
+        TextSize = 14,
+        TextColor3 = WHITE,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, header)
+
+    -- Onglets : LOGS / CONFIG
+    local tabLogsBtn = new("TextButton", {
+        Size = UDim2.fromOffset(72, 26),
+        Position = UDim2.new(1, -218, 0.5, -13),
+        BackgroundColor3 = WHITE,
+        Text = "LOGS",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = BG_DARK,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, header)
+    corner(tabLogsBtn, 4)
+
+    local tabConfigBtn = new("TextButton", {
+        Size = UDim2.fromOffset(78, 26),
+        Position = UDim2.new(1, -140, 0.5, -13),
+        BackgroundColor3 = BTN_DARK,
+        Text = "CONFIG",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = WHITE,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, header)
+    corner(tabConfigBtn, 4)
+    new("UIStroke", {Color = WHITE, Transparency = 0.7, Thickness = 1}, tabConfigBtn)
+
+    local mini = new("TextButton", {
+        Size = UDim2.fromOffset(30, 26),
+        Position = UDim2.new(1, -44, 0.5, -13),
+        BackgroundColor3 = BTN_DARK,
+        Text = "-",
+        TextColor3 = WHITE,
+        Font = Enum.Font.GothamBold,
+        TextSize = 16,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, header)
+    corner(mini, 4)
+    new("UIStroke", {Color = WHITE, Transparency = 0.7, Thickness = 1}, mini)
+
+    -- ==================== PAGE LOGS ====================
+    local logsPage = new("Frame", {
+        Size = UDim2.new(1, -24, 1, -54),
+        Position = UDim2.fromOffset(12, 48),
+        BackgroundTransparency = 1,
+        Visible = true
+    }, main)
+
+    local status = new("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 18),
+        Position = UDim2.fromOffset(0, 0),
+        BackgroundTransparency = 1,
+        Text = "Starting...",
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
+        TextColor3 = WHITE,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    }, logsPage)
+
+    local stats = new("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 16),
+        Position = UDim2.fromOffset(0, 18),
+        BackgroundTransparency = 1,
+        Text = "",
+        Font = Enum.Font.Gotham,
+        TextSize = 11,
+        TextColor3 = GREY,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    }, logsPage)
+
+    -- Barre action principale + RESET LOG
+    local button = new("TextButton", {
+        Size = UDim2.new(1, -118, 0, 34),
+        Position = UDim2.fromOffset(0, 40),
+        BackgroundColor3 = WHITE,
+        Text = "...",
+        Font = Enum.Font.GothamBold,
+        TextSize = 12,
+        TextColor3 = BG_DARK,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, logsPage)
+    corner(button, 5)
+
+    local resetLogBtn = new("TextButton", {
+        Size = UDim2.fromOffset(108, 34),
+        Position = UDim2.new(1, -108, 0, 40),
+        BackgroundColor3 = BTN_DARK,
+        Text = "RESET LOG",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = WHITE,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, logsPage)
+    corner(resetLogBtn, 5)
+    new("UIStroke", {Color = WHITE, Transparency = 0.55, Thickness = 1}, resetLogBtn)
+
+    local list = new("ScrollingFrame", {
+        Size = UDim2.new(1, 0, 1, -84),
+        Position = UDim2.fromOffset(0, 82),
+        BackgroundColor3 = BG_PANEL,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 4,
+        ScrollBarImageColor3 = WHITE,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y
+    }, logsPage)
+    corner(list, 5)
+    new("UIStroke", {Color = WHITE, Transparency = 0.82, Thickness = 1}, list)
+    new("UIListLayout", {Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, list)
     new("UIPadding", {PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 10)}, list)
+
+    local function clearLogsUI()
+        for _, child in ipairs(list:GetChildren()) do
+            if child:IsA("Frame") then
+                child:Destroy()
+            end
+        end
+        list.CanvasPosition = Vector2.zero
+        if type(onResetLogs) == "function" then
+            onResetLogs()
+        end
+        status.Text = "Logs cleared."
+        status.TextColor3 = GREY
+    end
+
+    resetLogBtn.MouseButton1Click:Connect(clearLogsUI)
+
+    -- ==================== PAGE CONFIG ====================
+    local configPage = new("Frame", {
+        Size = UDim2.new(1, -24, 1, -54),
+        Position = UDim2.fromOffset(12, 48),
+        BackgroundTransparency = 1,
+        Visible = false
+    }, main)
+
+    local cfgBox = new("Frame", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundColor3 = BG_PANEL,
+        BorderSizePixel = 0
+    }, configPage)
+    corner(cfgBox, 5)
+    new("UIStroke", {Color = WHITE, Transparency = 0.8, Thickness = 1}, cfgBox)
+
+    new("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 22),
+        Position = UDim2.fromOffset(12, 12),
+        BackgroundTransparency = 1,
+        Text = "ALARME SUR NOUVEAU LOG",
+        Font = Enum.Font.GothamBold,
+        TextSize = 12,
+        TextColor3 = WHITE,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, cfgBox)
+
+    local alarmToggleBtn = new("TextButton", {
+        Size = UDim2.fromOffset(150, 32),
+        Position = UDim2.fromOffset(12, 40),
+        BackgroundColor3 = configState.alarmEnabled and WHITE or BTN_DARK,
+        Text = configState.alarmEnabled and "ALARME : ON" or "ALARME : OFF",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = configState.alarmEnabled and BG_DARK or WHITE,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, cfgBox)
+    corner(alarmToggleBtn, 4)
+    new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, alarmToggleBtn)
+
+    new("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 20),
+        Position = UDim2.fromOffset(12, 84),
+        BackgroundTransparency = 1,
+        Text = "CODE DE CHANSON / SOUND ID ROBLOX (ex: 1837829565 ou rbxassetid://...)",
+        Font = Enum.Font.GothamMedium,
+        TextSize = 11,
+        TextColor3 = GREY,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    }, cfgBox)
+
+    local soundInput = new("TextBox", {
+        Size = UDim2.new(1, -206, 0, 34),
+        Position = UDim2.fromOffset(12, 108),
+        BackgroundColor3 = BG_ROW,
+        Text = configState.soundId,
+        PlaceholderText = "rbxassetid://1837829565",
+        PlaceholderColor3 = DIM_GREY,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
+        TextColor3 = WHITE,
+        ClearTextOnFocus = false,
+        BorderSizePixel = 0,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, cfgBox)
+    corner(soundInput, 4)
+    new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, soundInput)
+    new("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8)}, soundInput)
+
+    local applySoundBtn = new("TextButton", {
+        Size = UDim2.fromOffset(88, 34),
+        Position = UDim2.new(1, -186, 0, 108),
+        BackgroundColor3 = WHITE,
+        Text = "APPLIQUER",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = BG_DARK,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, cfgBox)
+    corner(applySoundBtn, 4)
+
+    local testSoundBtn = new("TextButton", {
+        Size = UDim2.fromOffset(88, 34),
+        Position = UDim2.new(1, -92, 0, 108),
+        BackgroundColor3 = BTN_DARK,
+        Text = "TESTER SON",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = WHITE,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, cfgBox)
+    corner(testSoundBtn, 4)
+    new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, testSoundBtn)
+
+    local cfgInfo = new("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 22),
+        Position = UDim2.fromOffset(12, 152),
+        BackgroundTransparency = 1,
+        Text = "Son actif : " .. configState.soundId,
+        Font = Enum.Font.Gotham,
+        TextSize = 11,
+        TextColor3 = GREY,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    }, cfgBox)
+
+    local function syncAlarmBtn()
+        alarmToggleBtn.BackgroundColor3 = configState.alarmEnabled and WHITE or BTN_DARK
+        alarmToggleBtn.TextColor3 = configState.alarmEnabled and BG_DARK or WHITE
+        alarmToggleBtn.Text = configState.alarmEnabled and "ALARME : ON" or "ALARME : OFF"
+    end
+
+    alarmToggleBtn.MouseButton1Click:Connect(function()
+        configState.alarmEnabled = not configState.alarmEnabled
+        syncAlarmBtn()
+        saveLocalConfig()
+    end)
+
+    local function applySoundFromInput()
+        local normalized = normalizeSoundId(soundInput.Text)
+        configState.soundId = normalized
+        soundInput.Text = normalized
+        alarmSound.SoundId = normalized
+        cfgInfo.Text = "Son actif : " .. normalized
+        cfgInfo.TextColor3 = WHITE
+        saveLocalConfig()
+    end
+
+    applySoundBtn.MouseButton1Click:Connect(applySoundFromInput)
+    soundInput.FocusLost:Connect(function()
+        applySoundFromInput()
+    end)
+    testSoundBtn.MouseButton1Click:Connect(function()
+        applySoundFromInput()
+        playAlarm(true)
+    end)
+
+    -- Switch onglets
+    local activeTab = "logs"
+    local function setTab(tabName)
+        activeTab = tabName
+        local isLogs = (tabName == "logs")
+        logsPage.Visible = isLogs
+        configPage.Visible = not isLogs
+
+        tabLogsBtn.BackgroundColor3 = isLogs and WHITE or BTN_DARK
+        tabLogsBtn.TextColor3 = isLogs and BG_DARK or WHITE
+
+        tabConfigBtn.BackgroundColor3 = (not isLogs) and WHITE or BTN_DARK
+        tabConfigBtn.TextColor3 = (not isLogs) and BG_DARK or WHITE
+    end
+
+    tabLogsBtn.MouseButton1Click:Connect(function() setTab("logs") end)
+    tabConfigBtn.MouseButton1Click:Connect(function() setTab("config") end)
+
+    -- Minimize
     local minimized = false
     mini.MouseButton1Click:Connect(function()
         minimized = not minimized
-        list.Visible, button.Visible = not minimized, not minimized
-        main.Size = minimized and UDim2.fromOffset(390, 88) or UDim2.fromOffset(390, 440)
+        if minimized then
+            logsPage.Visible = false
+            configPage.Visible = false
+            tabLogsBtn.Visible = false
+            tabConfigBtn.Visible = false
+            main.Size = UDim2.fromOffset(MINI_W, MINI_H)
+            mini.Text = "+"
+        else
+            tabLogsBtn.Visible = true
+            tabConfigBtn.Visible = true
+            main.Size = UDim2.fromOffset(PANEL_W, PANEL_H)
+            mini.Text = "-"
+            setTab(activeTab)
+        end
     end)
-    return {main = main, status = status, stats = stats, button = button, list = list}
+
+    return {
+        main = main,
+        status = status,
+        stats = stats,
+        button = button,
+        list = list,
+        clearLogsUI = clearLogsUI
+    }
 end
 
 local imgCache = {}
@@ -145,11 +561,7 @@ local function webImage(url)
     if imgCache[url] ~= nil then return imgCache[url] or nil end
     imgCache[url] = false
     local ok, res = pcall(req, {Url = url, Method = "GET", Headers = {["Accept"] = "image/png"}})
-    
-    print("[IMAGE HTTP]", url, ok, res and res.StatusCode, res and #tostring(res.Body or ""))
-
-if ok and res and res.StatusCode == 200 and res.Body then
-    
+    if ok and res and res.StatusCode == 200 and res.Body then
         pcall(function() if makefolder and not (isfolder and isfolder("horloge")) then makefolder("horloge") end end)
         local path = "horloge/" .. HttpService:GenerateGUID(false) .. ".png"
         local ok2, asset = pcall(function() writefile(path, res.Body); return getasset(path) end)
@@ -158,25 +570,19 @@ if ok and res and res.StatusCode == 200 and res.Body then
     return nil
 end
 
-
 local function brainrotPic(parent, name, url)
     local box = new("Frame", {
-        Size = UDim2.fromOffset(38, 38),
-        Position = UDim2.fromOffset(4, 4),
-        BackgroundColor3 = Color3.fromRGB(16, 16, 22),
+        Size = UDim2.fromOffset(36, 36),
+        Position = UDim2.fromOffset(5, 5),
+        BackgroundColor3 = BG_DARK,
         BorderSizePixel = 0
     }, parent)
-
-    corner(box, 8)
+    corner(box, 5)
+    new("UIStroke", {Color = WHITE, Transparency = 0.82, Thickness = 1}, box)
 
     task.spawn(function()
-        if not url or url == "" then
-            warn("[IMAGE] URL manquante pour :", name)
-            return
-        end
-
+        if not url or url == "" then return end
         local asset = webImage(url)
-
         if asset then
             new("ImageLabel", {
                 Size = UDim2.fromScale(1, 1),
@@ -184,29 +590,60 @@ local function brainrotPic(parent, name, url)
                 Image = asset,
                 ScaleType = Enum.ScaleType.Fit
             }, box)
-            print("[IMAGE OK]", name)
-        else
-            warn("[IMAGE ECHEC]", name, url)
         end
     end)
 end
 
-
 local rowOrder = 0
-local function addRow(ui, text, color, btnText, onClick, name, image)
+local function addRow(ui, text, color, btnText, onClick, name, image, playAlertOnAdd)
     rowOrder = rowOrder - 1
-    local row = new("Frame", {Size = UDim2.new(1, 0, 0, 46), BackgroundColor3 = Color3.fromRGB(24, 24, 32), BorderSizePixel = 0, LayoutOrder = rowOrder}, ui.list)
-    corner(row, 8)
+    local row = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 46),
+        BackgroundColor3 = BG_ROW,
+        BorderSizePixel = 0,
+        LayoutOrder = rowOrder
+    }, ui.list)
+    corner(row, 5)
+    new("UIStroke", {Color = WHITE, Transparency = 0.88, Thickness = 1}, row)
+
     if name then brainrotPic(row, name, image) end
-    new("TextLabel", {Size = UDim2.new(1, (btnText and -72 or -14) - 44, 1, 0), Position = UDim2.fromOffset(50, 0), BackgroundTransparency = 1, Text = text, Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = color or Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd}, row)
+
+    new("TextLabel", {
+        Size = UDim2.new(1, (btnText and -84 or -16) - 46, 1, 0),
+        Position = UDim2.fromOffset(50, 0),
+        BackgroundTransparency = 1,
+        Text = text,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
+        TextColor3 = color or WHITE,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    }, row)
+
     if btnText then
-        local b = new("TextButton", {Size = UDim2.fromOffset(58, 24), Position = UDim2.new(1, -64, 0.5, -12), BackgroundColor3 = PINK, Text = btnText, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.new(1, 1, 1)}, row)
-        corner(b, 6)
+        local b = new("TextButton", {
+            Size = UDim2.fromOffset(68, 26),
+            Position = UDim2.new(1, -76, 0.5, -13),
+            BackgroundColor3 = WHITE,
+            Text = btnText,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
+            TextColor3 = BG_DARK,
+            BorderSizePixel = 0
+        }, row)
+        corner(b, 4)
         b.MouseButton1Click:Connect(onClick)
     end
+
+    if playAlertOnAdd then
+        playAlarm(false)
+    end
+
     local rows = {}
-    for _, c in ipairs(ui.list:GetChildren()) do if c:IsA("Frame") then table.insert(rows, c) end end
-    if #rows > 40 then
+    for _, c in ipairs(ui.list:GetChildren()) do
+        if c:IsA("Frame") then table.insert(rows, c) end
+    end
+    if #rows > 50 then
         table.sort(rows, function(a, b) return a.LayoutOrder > b.LayoutOrder end)
         rows[1]:Destroy()
     end
@@ -313,20 +750,26 @@ end
 CLIENT = COMMON + r'''
 local KEY = (getgenv and getgenv().script_key) or script_key
 local HWID = getHwid()
-local ui = buildUI("Horloge Joiner")
+local seen = {}
+local ui = buildUI("Horloge Joiner", function()
+    seen = {}
+end)
+
 local auth, err = call("POST", "/script/auth", {key = KEY, hwid = HWID})
 if not auth then
     ui.button.Text = "Get a slot on the website"
     handleAuthError(ui, err)
     return
 end
-triggerExperience(ui, GREEN)
+triggerExperience(ui, WHITE)
 local autoJoin = auth.auto_join
-ui.status.Text, ui.status.TextColor3 = "Connected as " .. auth.username .. " - waiting for logs...", GREEN
+ui.status.Text, ui.status.TextColor3 = "Connected as " .. auth.username .. " - waiting for logs...", WHITE
 ui.stats.Text = "Divisions: " .. table.concat(auth.divisions, ", ")
+
 local function refreshBtn()
     ui.button.Text = autoJoin and "AUTO JOIN: ON" or "AUTO JOIN: OFF"
-    ui.button.BackgroundColor3 = autoJoin and PINK or Color3.fromRGB(40, 40, 50)
+    ui.button.BackgroundColor3 = autoJoin and WHITE or BTN_DARK
+    ui.button.TextColor3 = autoJoin and BG_DARK or WHITE
 end
 refreshBtn()
 ui.button.MouseButton1Click:Connect(function()
@@ -338,12 +781,12 @@ local joiningUntil = 0
 local function join(log)
     if tick() < joiningUntil then return end
     joiningUntil = tick() + 8
-    ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), PINK
+    ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), WHITE
     launchTarget(log.place_id, log.job_id)
 end
 TeleportService.TeleportInitFailed:Connect(function(_, result)
     joiningUntil = 0
-    ui.status.Text, ui.status.TextColor3 = "Join failed (" .. tostring(result) .. ") - waiting next log", RED
+    ui.status.Text, ui.status.TextColor3 = "Join failed (" .. tostring(result) .. ") - waiting next log", GREY
 end)
 
 if auth.self_bot then
@@ -353,8 +796,13 @@ if auth.self_bot then
     end)
 end
 
-local TIER_COLORS = {og = Color3.fromRGB(255, 59, 59), peak = Color3.fromRGB(255, 212, 0), high = Color3.fromRGB(180, 92, 255), mid = PINK}
-local since, seen = auth.server_time, {}
+local TIER_COLORS = {
+    og = Color3.fromRGB(255, 255, 255),
+    peak = Color3.fromRGB(230, 230, 235),
+    high = Color3.fromRGB(195, 195, 205),
+    mid = Color3.fromRGB(160, 160, 170)
+}
+local since = auth.server_time
 while true do
     local data = call("POST", "/script/poll", {key = KEY, hwid = HWID, since = since})
     if data then
@@ -362,9 +810,17 @@ while true do
         local best
         for _, log in ipairs(data.logs) do
             if not seen[log.id] and log.job_id ~= game.JobId then
-            print("[IMAGE DEBUG]", log.name, tostring(log.image))
                 seen[log.id] = true
-                addRow(ui, ("%s [%s] %s"):format(log.name, log.mutation, log.value_text), TIER_COLORS[log.tier], "JOIN", function() joiningUntil = 0; join(log) end, log.name, log.image)
+                addRow(
+                    ui,
+                    ("%s [%s] %s"):format(log.name, log.mutation, log.value_text),
+                    TIER_COLORS[log.tier] or WHITE,
+                    "JOIN",
+                    function() joiningUntil = 0; join(log) end,
+                    log.name,
+                    log.image,
+                    true
+                )
                 if not best then best = log end
             end
         end
@@ -384,19 +840,20 @@ if not st then
     handleAuthError(ui, err)
     return
 end
-triggerExperience(ui, GREEN)
+triggerExperience(ui, WHITE)
 local enabled, running, queued = st.enabled, false, false
 local function setStatus(t, c) ui.status.Text, ui.status.TextColor3 = t, c or GREY end
 local function setStats(s) ui.stats.Text = ("Servers scanned: %d  |  Brainrots shared: %d"):format(s.runs or 0, s.logged or 0) end
 local function refreshBtn()
     ui.button.Text = enabled and "STOP SELF BOT" or "START SELF BOT"
-    ui.button.BackgroundColor3 = enabled and Color3.fromRGB(70, 20, 32) or PINK
+    ui.button.BackgroundColor3 = enabled and BTN_DARK or WHITE
+    ui.button.TextColor3 = enabled and WHITE or BG_DARK
 end
 setStats(st)
 refreshBtn()
 
 TeleportService.TeleportInitFailed:Connect(function(_, result)
-    setStatus("Hop failed (" .. tostring(result) .. "), retrying...", RED)
+    setStatus("Hop failed (" .. tostring(result) .. "), retrying...", GREY)
 end)
 
 local cycle
@@ -404,17 +861,17 @@ cycle = function()
     if running then return end
     running = true
     while enabled do
-        setStatus("Scanning server " .. string.sub(game.JobId, 1, 8) .. "...", PINK)
+        setStatus("Scanning server " .. string.sub(game.JobId, 1, 8) .. "...", WHITE)
         local found, took = deepScan()
         local r, e = call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found, selfbot = true})
         for _, b in ipairs(found) do
-            addRow(ui, ("%s [%s] %s"):format(b.name, b.mutation, b.generation), Color3.new(1, 1, 1), nil, nil, b.name)
+            addRow(ui, ("%s [%s] %s"):format(b.name, b.mutation, b.generation), WHITE, nil, nil, b.name, nil, #found > 0)
         end
         if r then
             setStats(r)
-            setStatus(("%d brainrots scanned, %d shared in %.1fs -> hopping"):format(#found, r.inserted, took), GREEN)
+            setStatus(("%d brainrots scanned, %d shared in %.1fs -> hopping"):format(#found, r.inserted, took), WHITE)
         else
-            setStatus("Report failed: " .. tostring(e), RED)
+            setStatus("Report failed: " .. tostring(e), GREY)
         end
         local s2 = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
         if s2 then enabled = s2.enabled end
