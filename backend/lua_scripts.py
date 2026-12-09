@@ -208,11 +208,18 @@ end
 
 local PANEL_W, PANEL_H = 560, 340
 local MINI_W, MINI_H = 560, 62
+local activeUiAlive = nil
 
 local function buildUI(title, onResetLogs)
+    if type(activeUiAlive) == "table" then
+        activeUiAlive.alive = false
+    end
+    local lifeToken = {alive = true}
+    activeUiAlive = lifeToken
+
     local parent = guiParent()
     local old = parent:FindFirstChild("HorlogeJoinerUI")
-    if old then old:Destroy() end
+    if old then pcall(function() old:Destroy() end) end
 
     local sg = new("ScreenGui", {
         Name = "HorlogeJoinerUI",
@@ -378,11 +385,17 @@ local function buildUI(title, onResetLogs)
     local function refreshTimerLabels()
         local alive = {}
         for _, entry in ipairs(logEntries) do
-            if entry.frame and entry.frame.Parent then
-                local sec = entry.seconds or 0
+            local isValid = false
+            pcall(function()
+                isValid = (entry.frame ~= nil and entry.frame.Parent ~= nil)
+            end)
+            if isValid then
+                local sec = tonumber(entry.seconds) or 0
                 if entry.timerLabel then
-                    entry.timerLabel.Text = tostring(sec) .. "s"
-                    entry.timerLabel.TextColor3 = (sec >= RESET_MIN_AGE) and WHITE or GREY
+                    pcall(function()
+                        entry.timerLabel.Text = tostring(sec) .. "s"
+                        entry.timerLabel.TextColor3 = (sec >= RESET_MIN_AGE) and WHITE or GREY
+                    end)
                 end
                 table.insert(alive, entry)
             end
@@ -391,14 +404,15 @@ local function buildUI(title, onResetLogs)
     end
 
     task.spawn(function()
-        while sg.Parent do
+        while lifeToken.alive do
             task.wait(1)
-            for _, entry in ipairs(logEntries) do
-                if entry.frame and entry.frame.Parent then
-                    entry.seconds = (entry.seconds or 0) + 1
+            if not lifeToken.alive then break end
+            pcall(function()
+                for _, entry in ipairs(logEntries) do
+                    entry.seconds = (tonumber(entry.seconds) or 0) + 1
                 end
-            end
-            refreshTimerLabels()
+                refreshTimerLabels()
+            end)
         end
     end)
 
@@ -409,10 +423,14 @@ local function buildUI(title, onResetLogs)
         local remaining = {}
 
         for _, entry in ipairs(logEntries) do
-            if entry.frame and entry.frame.Parent then
-                local sec = entry.seconds or 0
+            local isValid = false
+            pcall(function()
+                isValid = (entry.frame ~= nil and entry.frame.Parent ~= nil)
+            end)
+            if isValid then
+                local sec = tonumber(entry.seconds) or 0
                 if sec >= RESET_MIN_AGE then
-                    entry.frame:Destroy()
+                    pcall(function() entry.frame:Destroy() end)
                     removedCount = removedCount + 1
                 else
                     local waitLeft = math.max(1, RESET_MIN_AGE - sec)
@@ -426,7 +444,7 @@ local function buildUI(title, onResetLogs)
         logEntries = remaining
 
         if removedCount > 0 and type(onResetLogs) == "function" then
-            onResetLogs()
+            pcall(onResetLogs)
         end
 
         if removedCount > 0 and keptMinWait then
