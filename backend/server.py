@@ -94,10 +94,24 @@ DIVISIONS = {
 }
 MAX_HOURS = 24
 MAX_RENT_PRICE = 5.25
-DEFAULT_SETTINGS = {"system_frozen": False, "frozen_divisions": [], "whitelist_only": False,
-                    "global_blacklist": [], "discord_invite": "", "owner_selfbot": False,
-                    "min_log_value": 1_000_000}
-                    "division_brainrots": {"king": [], "slave": [], "russian": []},
+
+DEFAULT_SETTINGS = {
+    "system_frozen": False,
+    "frozen_divisions": [],
+    "whitelist_only": False,
+    "global_blacklist": [],
+    "discord_invite": "",
+    "owner_selfbot": False,
+    "min_log_value": 1_000_000,
+    "division_brainrots": {
+        "king": [],
+        "slave": [],
+        "russian": []
+    }
+}
+
+
+
 app = FastAPI()
 api = APIRouter(prefix="/api")
 logger = logging.getLogger("horloge")
@@ -881,49 +895,71 @@ async def get_brainrot_divisions(name):
 
 
 async def insert_log(name, mutation, job_id, place_id, players, generation="", source="bot"):
-    b = BY_NAME.get((name or "").strip().lower())
+    clean_name = (name or "").strip()
+    b = BY_NAME.get(clean_name.lower())
+    brainrot_name = b["name"] if b else clean_name
+
     mutation = mutation if mutation in MUTATIONS else "Normal"
     base = b["income"] if b else 0
     gen_value = parse_income(generation) if "/s" in (generation or "") else None
     value = gen_value if gen_value is not None else base * MUTATIONS[mutation]
     rarity = b["rarity"] if b else "Unknown"
-    s = await get_settings()
-    if name.strip().lower() in [x.lower() for x in s["global_blacklist"]]:
-        return None
-        
-        divisions = await get_brainrot_divisions(
-    b["name"] if b else name.strip()
-)
 
-if not divisions:
-    return None
-        
-        
-    tier = tier_for(rarity, value)
-    
-    logger.info(
-    "BRAINROT DEBUG | name=%s | generation=%s | rarity=%s | value=%s | tier=%s",
-    name, generation, rarity, value, tier
-    )
-    
-    if rarity != "OG" and value < s["min_log_value"]:
+    s = await get_settings()
+
+    if clean_name.lower() in [x.lower() for x in s["global_blacklist"]]:
         return None
-    dup = {"job_id": job_id, "name": b["name"] if b else name.strip(), "mutation": mutation,
-           "created_at": {"$gte": now() - timedelta(minutes=10)}}
+
+    selected = s.get("division_brainrots", {})
+    divisions = [
+        division for division in DIVISIONS
+        if clean_name.lower() in {
+            str(x).strip().lower()
+            for x in selected.get(division, [])
+        }
+    ]
+
+    if not divisions:
+        return None
+
+    tier = tier_for(rarity, value)
+
+    logger.info(
+        "BRAINROT DEBUG | name=%s | generation=%s | rarity=%s | value=%s | tier=%s",
+        name, generation, rarity, value, tier
+    )
+
+    dup = {
+        "job_id": job_id,
+        "name": brainrot_name,
+        "mutation": mutation,
+        "created_at": {"$gte": now() - timedelta(minutes=10)}
+    }
+
     if await db.logs.find_one(dup, {"_id": 1}):
         return None
-    doc = {"id": str(uuid.uuid4()), "name": b["name"] if b else name.strip(), "rarity": rarity,
-           "image": b["image"] if b else None, "mutation": mutation, "value": value, "value_text": fmt_value(value),
-            "allowed_divisions": divisions,
-           "tier": tier, "job_id": job_id, "place_id": place_id or PLACE_ID, "players": players,
-           "source": source, "created_at": now()}
-    
+
+    doc = {
+        "id": str(uuid.uuid4()),
+        "name": brainrot_name,
+        "rarity": rarity,
+        "image": b["image"] if b else None,
+        "mutation": mutation,
+        "value": value,
+        "value_text": fmt_value(value),
+        "allowed_divisions": divisions,
+        "tier": tier,
+        "job_id": job_id,
+        "place_id": place_id or PLACE_ID,
+        "players": players,
+        "source": source,
+        "created_at": now()
+    }
 
     await db.logs.insert_one(doc)
-
     await send_discord_log(doc)
-
     return doc
+
     
     
 
@@ -1405,17 +1441,25 @@ async def script_poll(body: Poll):
     f = user["filters"]
     bl = {x.lower() for x in f.get("blacklist", [])}
     wl = {x.lower() for x in f.get("whitelist", [])}
-    q = {"created_at": {"$gt": since}, "tier": { ""$or": [
-    {"allowed_divisions": {"$in": list(divisions)}},
-    {
-        "allowed_divisions": {"$exists": False},
-        "tier": {"$in": list({
-            tier
-            for division in divisions
-            for tier in DIVISIONS[division]["tiers"]
-        })}
+  
+    legacy_tiers = {
+        tier
+        for division in divisions
+        for tier in DIVISIONS[division]["tiers"]
     }
-],"value": {"$gte": f.get("min_value", 0)}}
+
+    q = {
+        "created_at": {"$gt": since},
+        "$or": [
+            {"allowed_divisions": {"$in": list(divisions)}},
+            {
+                "allowed_divisions": {"$exists": False},
+                "tier": {"$in": list(legacy_tiers)}
+            }
+        ],
+        "value": {"$gte": f.get("min_value", 0)}
+    }
+
     logs = []
     
     
