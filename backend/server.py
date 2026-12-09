@@ -95,19 +95,10 @@ DIVISIONS = {
 MAX_HOURS = 24
 MAX_RENT_PRICE = 5.25
 
-DEFAULT_SETTINGS = {
-    "system_frozen": False,
-    "frozen_divisions": [],
-    "whitelist_only": False,
-    "global_blacklist": [],
-    "discord_invite": "",
-    "owner_selfbot": False,
-    "min_log_value": 1_000_000,
-    "division_brainrots": {
-        "king": [],
-        "slave": [],
-        "russian": []
-    }
+"division_brainrot_tiers": {
+    "king": {"og": [], "peak": [], "high": [], "mid": [], "low": []},
+    "slave": {"og": [], "peak": [], "high": [], "mid": [], "low": []},
+    "russian": {"og": [], "peak": [], "high": [], "mid": [], "low": []}
 }
 
 
@@ -875,19 +866,8 @@ async def discord_log_worker():
 
 
 
-async def get_brainrot_divisions(name):
-    settings = await get_settings()
-    selected = settings.get("division_brainrots", {})
-    normalized = (name or "").strip().lower()
 
-    return [
-        division
-        for division in DIVISIONS
-        if normalized in {
-            str(x).strip().lower()
-            for x in selected.get(division, [])
-        }
-    ]
+
 
 
 
@@ -907,58 +887,65 @@ async def insert_log(name, mutation, job_id, place_id, players, generation="", s
 
     s = await get_settings()
 
-    if clean_name.lower() in [x.lower() for x in s["global_blacklist"]]:
+    if clean_name.lower() in {
+        str(x).strip().lower() for x in s.get("global_blacklist", [])
+    }:
         return None
 
-    selected = s.get("division_brainrots", {})
-    divisions = [
-        division for division in DIVISIONS
-        if clean_name.lower() in {
-            str(x).strip().lower()
-            for x in selected.get(division, [])
+    selected = s.get("division_brainrot_tiers", {})
+    tiers_allowed = {}
+
+    for division in DIVISIONS:
+        division_selection = selected.get(division, {})
+
+        for tier in ("og", "peak", "high", "mid", "low"):
+            names = {
+                str(x).strip().lower()
+                for x in division_selection.get(tier, [])
+            }
+
+            if brainrot_name.lower() in names:
+                tiers_allowed.setdefault(tier, []).append(division)
+
+    if not tiers_allowed:
+        return None
+
+    inserted = []
+
+    for tier, divisions in tiers_allowed.items():
+        dup = {
+            "job_id": job_id,
+            "name": brainrot_name,
+            "mutation": mutation,
+            "tier": tier,
+            "created_at": {"$gte": now() - timedelta(minutes=10)}
         }
-    ]
 
-    if not divisions:
-        return None
+        if await db.logs.find_one(dup, {"_id": 1}):
+            continue
 
-    tier = tier_for(rarity, value)
+        doc = {
+            "id": str(uuid.uuid4()),
+            "name": brainrot_name,
+            "rarity": rarity,
+            "image": b["image"] if b else None,
+            "mutation": mutation,
+            "value": value,
+            "value_text": fmt_value(value),
+            "allowed_divisions": divisions,
+            "tier": tier,
+            "job_id": job_id,
+            "place_id": place_id or PLACE_ID,
+            "players": players,
+            "source": source,
+            "created_at": now()
+        }
 
-    logger.info(
-        "BRAINROT DEBUG | name=%s | generation=%s | rarity=%s | value=%s | tier=%s",
-        name, generation, rarity, value, tier
-    )
+        await db.logs.insert_one(doc)
+        await send_discord_log(doc)
+        inserted.append(doc)
 
-    dup = {
-        "job_id": job_id,
-        "name": brainrot_name,
-        "mutation": mutation,
-        "created_at": {"$gte": now() - timedelta(minutes=10)}
-    }
-
-    if await db.logs.find_one(dup, {"_id": 1}):
-        return None
-
-    doc = {
-        "id": str(uuid.uuid4()),
-        "name": brainrot_name,
-        "rarity": rarity,
-        "image": b["image"] if b else None,
-        "mutation": mutation,
-        "value": value,
-        "value_text": fmt_value(value),
-        "allowed_divisions": divisions,
-        "tier": tier,
-        "job_id": job_id,
-        "place_id": place_id or PLACE_ID,
-        "players": players,
-        "source": source,
-        "created_at": now()
-    }
-
-    await db.logs.insert_one(doc)
-    await send_discord_log(doc)
-    return doc
+    return inserted if inserted else None
 
     
     
@@ -1538,7 +1525,9 @@ class SettingsIn(BaseModel):
     discord_invite: Optional[str] = None
     owner_selfbot: Optional[bool] = None
     min_log_value: Optional[float] = None
-    division_brainrots: Optional[Dict[str, List[str]]] = None
+    division_brainrot_tiers: Optional[Dict[str, Dict[str, List[str]]]] = None
+
+
 @api.put("/admin/settings")
 async def update_settings(body: SettingsIn, user=Depends(admin_user)):
     patch = {
@@ -1547,48 +1536,78 @@ async def update_settings(body: SettingsIn, user=Depends(admin_user)):
         if v is not None
     }
 
-    if "division_brainrots" in patch:
-        raw = patch["division_brainrots"]
-
-        # Récupérer les sélections déjà enregistrées
+    if "division_brainrot_tiers" in patch:
+        raw = patch["division_brainrot_tiers"]
         current = await get_settings()
+
+        tiers = ("og", "peak", "high", "mid", "low")
+
         normalized = {
-            division: list(
-                current.get("division_brainrots", {}).get(division, [])
-            )
+            division: {
+                tier: list(
+                    current.get("division_brainrot_tiers", {})
+                    .get(division, {})
+                    .get(tier, [])
+                )
+                for tier in tiers
+            }
             for division in DIVISIONS
         }
 
-        for division, names in raw.items():
+        for division, tier_data in raw.items():
             if division not in DIVISIONS:
                 raise HTTPException(
                     status_code=400,
                     detail=f"Division inconnue : {division}"
                 )
 
-            valid_names = []
+            if not isinstance(tier_data, dict):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Configuration invalide pour : {division}"
+                )
 
-            for name in names:
-                brainrot = BY_NAME.get(name.strip().lower())
-
-                if not brainrot:
+            for tier, names in tier_data.items():
+                if tier not in tiers:
                     raise HTTPException(
                         status_code=400,
-                        detail=f"Brainrot inconnu : {name}"
+                        detail=f"Tier inconnu : {tier}"
                     )
 
-                if brainrot["name"] not in valid_names:
-                    valid_names.append(brainrot["name"])
+                if not isinstance(names, list):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Liste invalide pour {division}/{tier}"
+                    )
 
-            normalized[division] = valid_names
+                valid_names = []
 
-        patch["division_brainrots"] = normalized
+                for name in names:
+                    brainrot = BY_NAME.get(str(name).strip().lower())
+
+                    if not brainrot:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Brainrot inconnu : {name}"
+                        )
+
+                    canonical_name = brainrot["name"]
+
+                    if canonical_name not in valid_names:
+                        valid_names.append(canonical_name)
+
+                normalized[division][tier] = valid_names
+
+        patch["division_brainrot_tiers"] = normalized
 
     await db.settings.update_one(
         {"_id": "global"},
         {"$set": patch},
         upsert=True
     )
+
+    return await get_settings()
+
 
     return await get_settings()
 
