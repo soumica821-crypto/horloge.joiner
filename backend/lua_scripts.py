@@ -11,7 +11,6 @@ local req = (syn and syn.request) or http_request or request or (http and http.r
 local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport) or (krnl and krnl.queue_on_teleport)
 local API = "__API__"
 
--- Black & White palette
 local BG_DARK = Color3.fromRGB(9, 9, 11)
 local BG_PANEL = Color3.fromRGB(18, 18, 22)
 local BG_ROW = Color3.fromRGB(26, 26, 31)
@@ -21,8 +20,8 @@ local GREY = Color3.fromRGB(165, 165, 175)
 local DIM_GREY = Color3.fromRGB(95, 95, 105)
 local BTN_DARK = Color3.fromRGB(36, 36, 44)
 
-local DEFAULT_SOUND_ID = "rbxassetid://1837829565"
-local CONFIG_FILE = "horloge_bw_config.json"
+local DEFAULT_SOUND_ID = "rbxassetid://9125402735"
+local CONFIG_FILE = "horloge_config.json"
 local ALARM_DURATION = 6
 
 local configState = {
@@ -284,7 +283,6 @@ local function buildUI(title, onResetLogs)
     corner(mini, 4)
     new("UIStroke", {Color = WHITE, Transparency = 0.7, Thickness = 1}, mini)
 
-    -- ==================== LOGS PAGE ====================
     local logsPage = new("Frame", {
         Size = UDim2.new(1, -24, 1, -54),
         Position = UDim2.fromOffset(12, 48),
@@ -374,7 +372,6 @@ local function buildUI(title, onResetLogs)
 
     resetLogBtn.MouseButton1Click:Connect(clearLogsUI)
 
-    -- ==================== CONFIG PAGE ====================
     local configPage = new("Frame", {
         Size = UDim2.new(1, -24, 1, -54),
         Position = UDim2.fromOffset(12, 48),
@@ -394,7 +391,7 @@ local function buildUI(title, onResetLogs)
         Size = UDim2.new(1, -24, 0, 22),
         Position = UDim2.fromOffset(12, 12),
         BackgroundTransparency = 1,
-        Text = "NEW LOG ALARM (6S MAX)",
+        Text = "ALARM",
         Font = Enum.Font.GothamBold,
         TextSize = 12,
         TextColor3 = WHITE,
@@ -419,7 +416,7 @@ local function buildUI(title, onResetLogs)
         Size = UDim2.new(1, -24, 0, 20),
         Position = UDim2.fromOffset(12, 84),
         BackgroundTransparency = 1,
-        Text = "CUSTOM SONG CODE / ROBLOX SOUND ID (e.g. 1837829565 or rbxassetid://...)",
+        Text = "SONG CODE",
         Font = Enum.Font.GothamMedium,
         TextSize = 11,
         TextColor3 = GREY,
@@ -431,13 +428,13 @@ local function buildUI(title, onResetLogs)
         Size = UDim2.new(1, -206, 0, 34),
         Position = UDim2.fromOffset(12, 108),
         BackgroundColor3 = BG_ROW,
-        Text = configState.soundId,
-        PlaceholderText = "rbxassetid://1837829565",
+        Text = "",
+        PlaceholderText = "Enter song code...",
         PlaceholderColor3 = DIM_GREY,
         Font = Enum.Font.GothamMedium,
         TextSize = 12,
         TextColor3 = WHITE,
-        ClearTextOnFocus = false,
+        ClearTextOnFocus = true,
         BorderSizePixel = 0,
         TextXAlignment = Enum.TextXAlignment.Left
     }, cfgBox)
@@ -476,7 +473,7 @@ local function buildUI(title, onResetLogs)
         Size = UDim2.new(1, -24, 0, 22),
         Position = UDim2.fromOffset(12, 152),
         BackgroundTransparency = 1,
-        Text = "Active sound: " .. configState.soundId .. " (auto-stops after 6s)",
+        Text = "Current code: " .. string.match(configState.soundId, "(%d+)"),
         Font = Enum.Font.Gotham,
         TextSize = 11,
         TextColor3 = GREY,
@@ -497,21 +494,28 @@ local function buildUI(title, onResetLogs)
     end)
 
     local function applySoundFromInput()
-        local normalized = normalizeSoundId(soundInput.Text)
+        local raw = tostring(soundInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if raw == "" then return end
+        local normalized = normalizeSoundId(raw)
         configState.soundId = normalized
-        soundInput.Text = normalized
+        soundInput.Text = ""
         alarmSound.SoundId = normalized
-        cfgInfo.Text = "Active sound: " .. normalized .. " (auto-stops after 6s)"
+        local codeOnly = string.match(normalized, "(%d+)") or normalized
+        cfgInfo.Text = "Current code: " .. codeOnly
         cfgInfo.TextColor3 = WHITE
         saveLocalConfig()
     end
 
     applySoundBtn.MouseButton1Click:Connect(applySoundFromInput)
-    soundInput.FocusLost:Connect(function()
-        applySoundFromInput()
+    soundInput.FocusLost:Connect(function(enterPressed)
+        if enterPressed then
+            applySoundFromInput()
+        end
     end)
     testSoundBtn.MouseButton1Click:Connect(function()
-        applySoundFromInput()
+        if tostring(soundInput.Text or ""):gsub("%s+", "") ~= "" then
+            applySoundFromInput()
+        end
         playAlarm(true)
     end)
 
