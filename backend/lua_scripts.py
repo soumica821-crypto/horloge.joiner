@@ -21,10 +21,16 @@ local GREY = Color3.fromRGB(165, 165, 175)
 local DIM_GREY = Color3.fromRGB(95, 95, 105)
 local BTN_DARK = Color3.fromRGB(36, 36, 44)
 
-local FONT_REG = Enum.Font.BuilderSans
-local FONT_MED = Enum.Font.BuilderSansMedium
-local FONT_BOLD = Enum.Font.BuilderSansBold
-local FONT_HEAVY = Enum.Font.BuilderSansExtraBold
+local function resolveFont(preferred, fallback)
+    local ok, val = pcall(function() return Enum.Font[preferred] end)
+    if ok and val then return val end
+    return fallback
+end
+
+local FONT_REG = resolveFont("Fredoka", Enum.Font.SourceSans)
+local FONT_MED = resolveFont("Fredoka", Enum.Font.SourceSansSemibold)
+local FONT_BOLD = resolveFont("Fredoka", Enum.Font.SourceSansBold)
+local FONT_HEAVY = resolveFont("Fredoka", Enum.Font.SourceSansBold)
 
 local DEFAULT_SOUND_ID = "rbxassetid://9125402735"
 local CONFIG_FILE = "horloge_config.json"
@@ -249,7 +255,7 @@ local function buildUI(title, onResetLogs)
         BackgroundTransparency = 1,
         Text = string.upper(title),
         Font = FONT_HEAVY,
-        TextSize = 15,
+        TextSize = 16,
         TextColor3 = WHITE,
         TextXAlignment = Enum.TextXAlignment.Left
     }, header)
@@ -260,7 +266,7 @@ local function buildUI(title, onResetLogs)
         BackgroundColor3 = WHITE,
         Text = "LOGS",
         Font = FONT_BOLD,
-        TextSize = 12,
+        TextSize = 13,
         TextColor3 = BG_DARK,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -273,7 +279,7 @@ local function buildUI(title, onResetLogs)
         BackgroundColor3 = BTN_DARK,
         Text = "CONFIG",
         Font = FONT_BOLD,
-        TextSize = 12,
+        TextSize = 13,
         TextColor3 = WHITE,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -288,7 +294,7 @@ local function buildUI(title, onResetLogs)
         Text = "-",
         TextColor3 = WHITE,
         Font = FONT_BOLD,
-        TextSize = 17,
+        TextSize = 18,
         BorderSizePixel = 0,
         AutoButtonColor = true
     }, header)
@@ -308,7 +314,7 @@ local function buildUI(title, onResetLogs)
         BackgroundTransparency = 1,
         Text = "Starting...",
         Font = FONT_MED,
-        TextSize = 13,
+        TextSize = 14,
         TextColor3 = WHITE,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd
@@ -320,7 +326,7 @@ local function buildUI(title, onResetLogs)
         BackgroundTransparency = 1,
         Text = "",
         Font = FONT_REG,
-        TextSize = 12,
+        TextSize = 13,
         TextColor3 = GREY,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd
@@ -332,7 +338,7 @@ local function buildUI(title, onResetLogs)
         BackgroundColor3 = WHITE,
         Text = "...",
         Font = FONT_BOLD,
-        TextSize = 13,
+        TextSize = 14,
         TextColor3 = BG_DARK,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -345,7 +351,7 @@ local function buildUI(title, onResetLogs)
         BackgroundColor3 = BTN_DARK,
         Text = "RESET LOG",
         Font = FONT_BOLD,
-        TextSize = 12,
+        TextSize = 13,
         TextColor3 = WHITE,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -370,8 +376,30 @@ local function buildUI(title, onResetLogs)
 
     local logEntries = {}
 
+    local function stepTimers()
+        local now = os.clock()
+        local alive = {}
+        for _, entry in ipairs(logEntries) do
+            if entry.frame and entry.frame.Parent then
+                local age = math.max(0, math.floor(now - entry.createdAt))
+                if entry.timerLabel then
+                    entry.timerLabel.Text = tostring(age) .. "s"
+                    entry.timerLabel.TextColor3 = (age >= RESET_MIN_AGE) and WHITE or GREY
+                end
+                table.insert(alive, entry)
+            end
+        end
+        logEntries = alive
+    end
+
+    local hbConn = RunService.Heartbeat:Connect(stepTimers)
+    sg.Destroying:Connect(function()
+        if hbConn then hbConn:Disconnect() end
+    end)
+
     local function clearLogsUI()
-        local now = tick()
+        stepTimers()
+        local now = os.clock()
         local removedCount = 0
         local keptMinAge = nil
         local remaining = {}
@@ -414,25 +442,6 @@ local function buildUI(title, onResetLogs)
 
     resetLogBtn.MouseButton1Click:Connect(clearLogsUI)
 
-    task.spawn(function()
-        while sg.Parent do
-            local now = tick()
-            local alive = {}
-            for _, entry in ipairs(logEntries) do
-                if entry.frame and entry.frame.Parent then
-                    local age = math.floor(now - entry.createdAt)
-                    if entry.timerLabel then
-                        entry.timerLabel.Text = tostring(age) .. "s"
-                        entry.timerLabel.TextColor3 = (age >= RESET_MIN_AGE) and WHITE or GREY
-                    end
-                    table.insert(alive, entry)
-                end
-            end
-            logEntries = alive
-            task.wait(0.25)
-        end
-    end)
-
     local configPage = new("Frame", {
         Size = UDim2.new(1, -24, 1, -54),
         Position = UDim2.fromOffset(12, 48),
@@ -454,7 +463,7 @@ local function buildUI(title, onResetLogs)
         BackgroundTransparency = 1,
         Text = "ALARM",
         Font = FONT_BOLD,
-        TextSize = 13,
+        TextSize = 14,
         TextColor3 = WHITE,
         TextXAlignment = Enum.TextXAlignment.Left
     }, cfgBox)
@@ -465,7 +474,7 @@ local function buildUI(title, onResetLogs)
         BackgroundColor3 = configState.alarmEnabled and WHITE or BTN_DARK,
         Text = configState.alarmEnabled and "ALARM : ON" or "ALARM : OFF",
         Font = FONT_BOLD,
-        TextSize = 12,
+        TextSize = 13,
         TextColor3 = configState.alarmEnabled and BG_DARK or WHITE,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -479,7 +488,7 @@ local function buildUI(title, onResetLogs)
         BackgroundTransparency = 1,
         Text = "SONG CODE",
         Font = FONT_MED,
-        TextSize = 12,
+        TextSize = 13,
         TextColor3 = GREY,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd
@@ -493,7 +502,7 @@ local function buildUI(title, onResetLogs)
         PlaceholderText = "Enter song code...",
         PlaceholderColor3 = DIM_GREY,
         Font = FONT_MED,
-        TextSize = 13,
+        TextSize = 14,
         TextColor3 = WHITE,
         ClearTextOnFocus = true,
         BorderSizePixel = 0,
@@ -509,7 +518,7 @@ local function buildUI(title, onResetLogs)
         BackgroundColor3 = WHITE,
         Text = "APPLY",
         Font = FONT_BOLD,
-        TextSize = 12,
+        TextSize = 13,
         TextColor3 = BG_DARK,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -522,7 +531,7 @@ local function buildUI(title, onResetLogs)
         BackgroundColor3 = BTN_DARK,
         Text = "TEST SOUND",
         Font = FONT_BOLD,
-        TextSize = 12,
+        TextSize = 13,
         TextColor3 = WHITE,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -536,7 +545,7 @@ local function buildUI(title, onResetLogs)
         BackgroundTransparency = 1,
         Text = configState.hasCustomCode and "Song code: Hidden (Custom)" or "Song code: Hidden (Default)",
         Font = FONT_REG,
-        TextSize = 12,
+        TextSize = 13,
         TextColor3 = GREY,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd
@@ -670,7 +679,7 @@ end
 local rowOrder = 0
 local function addRow(ui, text, color, btnText, onClick, name, image, playAlertOnAdd)
     rowOrder = rowOrder - 1
-    local createdAt = tick()
+    local createdAt = os.clock()
     local row = new("Frame", {
         Size = UDim2.new(1, 0, 0, 46),
         BackgroundColor3 = BG_ROW,
@@ -689,7 +698,7 @@ local function addRow(ui, text, color, btnText, onClick, name, image, playAlertO
         BackgroundTransparency = 1,
         Text = text,
         Font = FONT_MED,
-        TextSize = 13,
+        TextSize = 14,
         TextColor3 = color or WHITE,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd
@@ -702,7 +711,7 @@ local function addRow(ui, text, color, btnText, onClick, name, image, playAlertO
         BackgroundTransparency = 1,
         Text = "0s",
         Font = FONT_BOLD,
-        TextSize = 12,
+        TextSize = 13,
         TextColor3 = GREY,
         TextXAlignment = Enum.TextXAlignment.Right
     }, row)
@@ -714,7 +723,7 @@ local function addRow(ui, text, color, btnText, onClick, name, image, playAlertO
             BackgroundColor3 = WHITE,
             Text = btnText,
             Font = FONT_BOLD,
-            TextSize = 12,
+            TextSize = 13,
             TextColor3 = BG_DARK,
             BorderSizePixel = 0
         }, row)
