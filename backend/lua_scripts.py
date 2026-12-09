@@ -11,7 +11,7 @@ local req = (syn and syn.request) or http_request or request or (http and http.r
 local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport) or (krnl and krnl.queue_on_teleport)
 local API = "__API__"
 
--- Palette strictement Noir & Blanc
+-- Black & White palette
 local BG_DARK = Color3.fromRGB(9, 9, 11)
 local BG_PANEL = Color3.fromRGB(18, 18, 22)
 local BG_ROW = Color3.fromRGB(26, 26, 31)
@@ -19,11 +19,11 @@ local BORDER_COL = Color3.fromRGB(255, 255, 255)
 local WHITE = Color3.fromRGB(255, 255, 255)
 local GREY = Color3.fromRGB(165, 165, 175)
 local DIM_GREY = Color3.fromRGB(95, 95, 105)
-local BTN_SOLID = Color3.fromRGB(245, 245, 248)
 local BTN_DARK = Color3.fromRGB(36, 36, 44)
 
 local DEFAULT_SOUND_ID = "rbxassetid://1837829565"
 local CONFIG_FILE = "horloge_bw_config.json"
+local ALARM_DURATION = 6
 
 local configState = {
     alarmEnabled = true,
@@ -71,12 +71,25 @@ alarmSound.SoundId = configState.soundId
 alarmSound.Volume = 0.85
 alarmSound.Parent = SoundService
 
+local alarmToken = 0
 local function playAlarm(force)
     if not force and not configState.alarmEnabled then return end
+    alarmToken = alarmToken + 1
+    local currentToken = alarmToken
+
     pcall(function()
+        alarmSound:Stop()
         alarmSound.SoundId = normalizeSoundId(configState.soundId)
         alarmSound.TimePosition = 0
         alarmSound:Play()
+    end)
+
+    task.delay(ALARM_DURATION, function()
+        if alarmToken == currentToken then
+            pcall(function()
+                alarmSound:Stop()
+            end)
+        end
     end)
 end
 
@@ -194,7 +207,6 @@ local function buildUI(title, onResetLogs)
     pcall(function() if syn and syn.protect_gui then syn.protect_gui(sg) end end)
     if not pcall(function() sg.Parent = parent end) then sg.Parent = LP:WaitForChild("PlayerGui") end
 
-    -- Panel plus carré/rectangulaire et long en noir et blanc
     local main = new("Frame", {
         Size = UDim2.fromOffset(PANEL_W, PANEL_H),
         Position = UDim2.new(0.5, -math.floor(PANEL_W / 2), 0.5, -math.floor(PANEL_H / 2)),
@@ -206,7 +218,6 @@ local function buildUI(title, onResetLogs)
     corner(main, 6)
     new("UIStroke", {Color = BORDER_COL, Transparency = 0.65, Thickness = 1}, main)
 
-    -- Header bar
     local header = new("Frame", {
         Size = UDim2.new(1, 0, 0, 42),
         BackgroundColor3 = BG_PANEL,
@@ -232,7 +243,6 @@ local function buildUI(title, onResetLogs)
         TextXAlignment = Enum.TextXAlignment.Left
     }, header)
 
-    -- Onglets : LOGS / CONFIG
     local tabLogsBtn = new("TextButton", {
         Size = UDim2.fromOffset(72, 26),
         Position = UDim2.new(1, -218, 0.5, -13),
@@ -274,7 +284,7 @@ local function buildUI(title, onResetLogs)
     corner(mini, 4)
     new("UIStroke", {Color = WHITE, Transparency = 0.7, Thickness = 1}, mini)
 
-    -- ==================== PAGE LOGS ====================
+    -- ==================== LOGS PAGE ====================
     local logsPage = new("Frame", {
         Size = UDim2.new(1, -24, 1, -54),
         Position = UDim2.fromOffset(12, 48),
@@ -306,7 +316,6 @@ local function buildUI(title, onResetLogs)
         TextTruncate = Enum.TextTruncate.AtEnd
     }, logsPage)
 
-    -- Barre action principale + RESET LOG
     local button = new("TextButton", {
         Size = UDim2.new(1, -118, 0, 34),
         Position = UDim2.fromOffset(0, 40),
@@ -365,7 +374,7 @@ local function buildUI(title, onResetLogs)
 
     resetLogBtn.MouseButton1Click:Connect(clearLogsUI)
 
-    -- ==================== PAGE CONFIG ====================
+    -- ==================== CONFIG PAGE ====================
     local configPage = new("Frame", {
         Size = UDim2.new(1, -24, 1, -54),
         Position = UDim2.fromOffset(12, 48),
@@ -385,7 +394,7 @@ local function buildUI(title, onResetLogs)
         Size = UDim2.new(1, -24, 0, 22),
         Position = UDim2.fromOffset(12, 12),
         BackgroundTransparency = 1,
-        Text = "ALARME SUR NOUVEAU LOG",
+        Text = "NEW LOG ALARM (6S MAX)",
         Font = Enum.Font.GothamBold,
         TextSize = 12,
         TextColor3 = WHITE,
@@ -396,7 +405,7 @@ local function buildUI(title, onResetLogs)
         Size = UDim2.fromOffset(150, 32),
         Position = UDim2.fromOffset(12, 40),
         BackgroundColor3 = configState.alarmEnabled and WHITE or BTN_DARK,
-        Text = configState.alarmEnabled and "ALARME : ON" or "ALARME : OFF",
+        Text = configState.alarmEnabled and "ALARM : ON" or "ALARM : OFF",
         Font = Enum.Font.GothamBold,
         TextSize = 11,
         TextColor3 = configState.alarmEnabled and BG_DARK or WHITE,
@@ -410,7 +419,7 @@ local function buildUI(title, onResetLogs)
         Size = UDim2.new(1, -24, 0, 20),
         Position = UDim2.fromOffset(12, 84),
         BackgroundTransparency = 1,
-        Text = "CODE DE CHANSON / SOUND ID ROBLOX (ex: 1837829565 ou rbxassetid://...)",
+        Text = "CUSTOM SONG CODE / ROBLOX SOUND ID (e.g. 1837829565 or rbxassetid://...)",
         Font = Enum.Font.GothamMedium,
         TextSize = 11,
         TextColor3 = GREY,
@@ -440,7 +449,7 @@ local function buildUI(title, onResetLogs)
         Size = UDim2.fromOffset(88, 34),
         Position = UDim2.new(1, -186, 0, 108),
         BackgroundColor3 = WHITE,
-        Text = "APPLIQUER",
+        Text = "APPLY",
         Font = Enum.Font.GothamBold,
         TextSize = 11,
         TextColor3 = BG_DARK,
@@ -453,7 +462,7 @@ local function buildUI(title, onResetLogs)
         Size = UDim2.fromOffset(88, 34),
         Position = UDim2.new(1, -92, 0, 108),
         BackgroundColor3 = BTN_DARK,
-        Text = "TESTER SON",
+        Text = "TEST SOUND",
         Font = Enum.Font.GothamBold,
         TextSize = 11,
         TextColor3 = WHITE,
@@ -467,7 +476,7 @@ local function buildUI(title, onResetLogs)
         Size = UDim2.new(1, -24, 0, 22),
         Position = UDim2.fromOffset(12, 152),
         BackgroundTransparency = 1,
-        Text = "Son actif : " .. configState.soundId,
+        Text = "Active sound: " .. configState.soundId .. " (auto-stops after 6s)",
         Font = Enum.Font.Gotham,
         TextSize = 11,
         TextColor3 = GREY,
@@ -478,7 +487,7 @@ local function buildUI(title, onResetLogs)
     local function syncAlarmBtn()
         alarmToggleBtn.BackgroundColor3 = configState.alarmEnabled and WHITE or BTN_DARK
         alarmToggleBtn.TextColor3 = configState.alarmEnabled and BG_DARK or WHITE
-        alarmToggleBtn.Text = configState.alarmEnabled and "ALARME : ON" or "ALARME : OFF"
+        alarmToggleBtn.Text = configState.alarmEnabled and "ALARM : ON" or "ALARM : OFF"
     end
 
     alarmToggleBtn.MouseButton1Click:Connect(function()
@@ -492,7 +501,7 @@ local function buildUI(title, onResetLogs)
         configState.soundId = normalized
         soundInput.Text = normalized
         alarmSound.SoundId = normalized
-        cfgInfo.Text = "Son actif : " .. normalized
+        cfgInfo.Text = "Active sound: " .. normalized .. " (auto-stops after 6s)"
         cfgInfo.TextColor3 = WHITE
         saveLocalConfig()
     end
@@ -506,7 +515,6 @@ local function buildUI(title, onResetLogs)
         playAlarm(true)
     end)
 
-    -- Switch onglets
     local activeTab = "logs"
     local function setTab(tabName)
         activeTab = tabName
@@ -524,7 +532,6 @@ local function buildUI(title, onResetLogs)
     tabLogsBtn.MouseButton1Click:Connect(function() setTab("logs") end)
     tabConfigBtn.MouseButton1Click:Connect(function() setTab("config") end)
 
-    -- Minimize
     local minimized = false
     mini.MouseButton1Click:Connect(function()
         minimized = not minimized
