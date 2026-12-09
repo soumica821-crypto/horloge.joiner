@@ -20,21 +20,9 @@ local GREY = Color3.fromRGB(165, 165, 175)
 local DIM_GREY = Color3.fromRGB(95, 95, 105)
 local BTN_DARK = Color3.fromRGB(36, 36, 44)
 
-local function resolveFont(preferred, fallback)
-    local ok, val = pcall(function() return Enum.Font[preferred] end)
-    if ok and val then return val end
-    return fallback
-end
-
-local FONT_REG = resolveFont("Fredoka", Enum.Font.SourceSans)
-local FONT_MED = resolveFont("Fredoka", Enum.Font.SourceSansSemibold)
-local FONT_BOLD = resolveFont("Fredoka", Enum.Font.SourceSansBold)
-local FONT_HEAVY = resolveFont("Fredoka", Enum.Font.SourceSansBold)
-
 local DEFAULT_SOUND_ID = "rbxassetid://9125402735"
 local CONFIG_FILE = "horloge_config.json"
 local ALARM_DURATION = 6
-local RESET_MIN_AGE = 10
 
 local configState = {
     alarmEnabled = true,
@@ -208,18 +196,11 @@ end
 
 local PANEL_W, PANEL_H = 560, 340
 local MINI_W, MINI_H = 560, 62
-local activeUiAlive = nil
 
 local function buildUI(title, onResetLogs)
-    if type(activeUiAlive) == "table" then
-        activeUiAlive.alive = false
-    end
-    local lifeToken = {alive = true}
-    activeUiAlive = lifeToken
-
     local parent = guiParent()
     local old = parent:FindFirstChild("HorlogeJoinerUI")
-    if old then pcall(function() old:Destroy() end) end
+    if old then old:Destroy() end
 
     local sg = new("ScreenGui", {
         Name = "HorlogeJoinerUI",
@@ -260,8 +241,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.fromOffset(14, 0),
         BackgroundTransparency = 1,
         Text = string.upper(title),
-        Font = FONT_HEAVY,
-        TextSize = 16,
+        Font = Enum.Font.GothamBlack,
+        TextSize = 14,
         TextColor3 = WHITE,
         TextXAlignment = Enum.TextXAlignment.Left
     }, header)
@@ -271,8 +252,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.new(1, -218, 0.5, -13),
         BackgroundColor3 = WHITE,
         Text = "LOGS",
-        Font = FONT_BOLD,
-        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
         TextColor3 = BG_DARK,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -284,8 +265,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.new(1, -140, 0.5, -13),
         BackgroundColor3 = BTN_DARK,
         Text = "CONFIG",
-        Font = FONT_BOLD,
-        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
         TextColor3 = WHITE,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -299,8 +280,8 @@ local function buildUI(title, onResetLogs)
         BackgroundColor3 = BTN_DARK,
         Text = "-",
         TextColor3 = WHITE,
-        Font = FONT_BOLD,
-        TextSize = 18,
+        Font = Enum.Font.GothamBold,
+        TextSize = 16,
         BorderSizePixel = 0,
         AutoButtonColor = true
     }, header)
@@ -319,8 +300,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.fromOffset(0, 0),
         BackgroundTransparency = 1,
         Text = "Starting...",
-        Font = FONT_MED,
-        TextSize = 14,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
         TextColor3 = WHITE,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd
@@ -331,8 +312,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.fromOffset(0, 18),
         BackgroundTransparency = 1,
         Text = "",
-        Font = FONT_REG,
-        TextSize = 13,
+        Font = Enum.Font.Gotham,
+        TextSize = 11,
         TextColor3 = GREY,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd
@@ -343,8 +324,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.fromOffset(0, 40),
         BackgroundColor3 = WHITE,
         Text = "...",
-        Font = FONT_BOLD,
-        TextSize = 14,
+        Font = Enum.Font.GothamBold,
+        TextSize = 12,
         TextColor3 = BG_DARK,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -356,8 +337,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.new(1, -108, 0, 40),
         BackgroundColor3 = BTN_DARK,
         Text = "RESET LOG",
-        Font = FONT_BOLD,
-        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
         TextColor3 = WHITE,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -380,86 +361,18 @@ local function buildUI(title, onResetLogs)
     new("UIListLayout", {Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, list)
     new("UIPadding", {PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 10)}, list)
 
-    local logEntries = {}
-
-    local function refreshTimerLabels()
-        local alive = {}
-        for _, entry in ipairs(logEntries) do
-            local isValid = false
-            pcall(function()
-                isValid = (entry.frame ~= nil and entry.frame.Parent ~= nil)
-            end)
-            if isValid then
-                local sec = tonumber(entry.seconds) or 0
-                if entry.timerLabel then
-                    pcall(function()
-                        entry.timerLabel.Text = tostring(sec) .. "s"
-                        entry.timerLabel.TextColor3 = (sec >= RESET_MIN_AGE) and WHITE or GREY
-                    end)
-                end
-                table.insert(alive, entry)
-            end
-        end
-        logEntries = alive
-    end
-
-    task.spawn(function()
-        while lifeToken.alive do
-            task.wait(1)
-            if not lifeToken.alive then break end
-            pcall(function()
-                for _, entry in ipairs(logEntries) do
-                    entry.seconds = (tonumber(entry.seconds) or 0) + 1
-                end
-                refreshTimerLabels()
-            end)
-        end
-    end)
-
     local function clearLogsUI()
-        refreshTimerLabels()
-        local removedCount = 0
-        local keptMinWait = nil
-        local remaining = {}
-
-        for _, entry in ipairs(logEntries) do
-            local isValid = false
-            pcall(function()
-                isValid = (entry.frame ~= nil and entry.frame.Parent ~= nil)
-            end)
-            if isValid then
-                local sec = tonumber(entry.seconds) or 0
-                if sec >= RESET_MIN_AGE then
-                    pcall(function() entry.frame:Destroy() end)
-                    removedCount = removedCount + 1
-                else
-                    local waitLeft = math.max(1, RESET_MIN_AGE - sec)
-                    if not keptMinWait or waitLeft < keptMinWait then
-                        keptMinWait = waitLeft
-                    end
-                    table.insert(remaining, entry)
-                end
+        for _, child in ipairs(list:GetChildren()) do
+            if child:IsA("Frame") then
+                child:Destroy()
             end
         end
-        logEntries = remaining
-
-        if removedCount > 0 and type(onResetLogs) == "function" then
-            pcall(onResetLogs)
+        list.CanvasPosition = Vector2.zero
+        if type(onResetLogs) == "function" then
+            onResetLogs()
         end
-
-        if removedCount > 0 and keptMinWait then
-            status.Text = ("Cleared %d log(s) (>=10s). Next ready in %ds."):format(removedCount, keptMinWait)
-            status.TextColor3 = GREY
-        elseif removedCount > 0 then
-            status.Text = ("Cleared %d log(s) (>=10s)."):format(removedCount)
-            status.TextColor3 = GREY
-        elseif keptMinWait then
-            status.Text = ("Cannot reset yet: logs need 10s (ready in %ds)."):format(keptMinWait)
-            status.TextColor3 = GREY
-        else
-            status.Text = "No logs to reset."
-            status.TextColor3 = GREY
-        end
+        status.Text = "Logs cleared."
+        status.TextColor3 = GREY
     end
 
     resetLogBtn.MouseButton1Click:Connect(clearLogsUI)
@@ -484,8 +397,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.fromOffset(12, 12),
         BackgroundTransparency = 1,
         Text = "ALARM",
-        Font = FONT_BOLD,
-        TextSize = 14,
+        Font = Enum.Font.GothamBold,
+        TextSize = 12,
         TextColor3 = WHITE,
         TextXAlignment = Enum.TextXAlignment.Left
     }, cfgBox)
@@ -495,8 +408,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.fromOffset(12, 40),
         BackgroundColor3 = configState.alarmEnabled and WHITE or BTN_DARK,
         Text = configState.alarmEnabled and "ALARM : ON" or "ALARM : OFF",
-        Font = FONT_BOLD,
-        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
         TextColor3 = configState.alarmEnabled and BG_DARK or WHITE,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -509,8 +422,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.fromOffset(12, 84),
         BackgroundTransparency = 1,
         Text = "SONG CODE",
-        Font = FONT_MED,
-        TextSize = 13,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 11,
         TextColor3 = GREY,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd
@@ -523,8 +436,8 @@ local function buildUI(title, onResetLogs)
         Text = "",
         PlaceholderText = "Enter song code...",
         PlaceholderColor3 = DIM_GREY,
-        Font = FONT_MED,
-        TextSize = 14,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
         TextColor3 = WHITE,
         ClearTextOnFocus = true,
         BorderSizePixel = 0,
@@ -539,8 +452,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.new(1, -186, 0, 108),
         BackgroundColor3 = WHITE,
         Text = "APPLY",
-        Font = FONT_BOLD,
-        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
         TextColor3 = BG_DARK,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -552,8 +465,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.new(1, -92, 0, 108),
         BackgroundColor3 = BTN_DARK,
         Text = "TEST SOUND",
-        Font = FONT_BOLD,
-        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
         TextColor3 = WHITE,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -566,8 +479,8 @@ local function buildUI(title, onResetLogs)
         Position = UDim2.fromOffset(12, 152),
         BackgroundTransparency = 1,
         Text = configState.hasCustomCode and "Song code: Hidden (Custom)" or "Song code: Hidden (Default)",
-        Font = FONT_REG,
-        TextSize = 13,
+        Font = Enum.Font.Gotham,
+        TextSize = 11,
         TextColor3 = GREY,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd
@@ -653,7 +566,6 @@ local function buildUI(title, onResetLogs)
         stats = stats,
         button = button,
         list = list,
-        logEntries = logEntries,
         clearLogsUI = clearLogsUI
     }
 end
@@ -712,29 +624,16 @@ local function addRow(ui, text, color, btnText, onClick, name, image, playAlertO
 
     if name then brainrotPic(row, name, image) end
 
-    local rightOffset = btnText and -126 or -62
     new("TextLabel", {
-        Size = UDim2.new(1, rightOffset - 46, 1, 0),
+        Size = UDim2.new(1, (btnText and -84 or -16) - 46, 1, 0),
         Position = UDim2.fromOffset(50, 0),
         BackgroundTransparency = 1,
         Text = text,
-        Font = FONT_MED,
-        TextSize = 14,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
         TextColor3 = color or WHITE,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd
-    }, row)
-
-    local timerX = btnText and -120 or -54
-    local timerLabel = new("TextLabel", {
-        Size = UDim2.fromOffset(42, 24),
-        Position = UDim2.new(1, timerX, 0.5, -12),
-        BackgroundTransparency = 1,
-        Text = "0s",
-        Font = FONT_BOLD,
-        TextSize = 13,
-        TextColor3 = GREY,
-        TextXAlignment = Enum.TextXAlignment.Right
     }, row)
 
     if btnText then
@@ -743,21 +642,13 @@ local function addRow(ui, text, color, btnText, onClick, name, image, playAlertO
             Position = UDim2.new(1, -76, 0.5, -13),
             BackgroundColor3 = WHITE,
             Text = btnText,
-            Font = FONT_BOLD,
-            TextSize = 13,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
             TextColor3 = BG_DARK,
             BorderSizePixel = 0
         }, row)
         corner(b, 4)
         b.MouseButton1Click:Connect(onClick)
-    end
-
-    if ui.logEntries then
-        table.insert(ui.logEntries, {
-            frame = row,
-            timerLabel = timerLabel,
-            seconds = 0
-        })
     end
 
     if playAlertOnAdd then
@@ -770,15 +661,7 @@ local function addRow(ui, text, color, btnText, onClick, name, image, playAlertO
     end
     if #rows > 50 then
         table.sort(rows, function(a, b) return a.LayoutOrder > b.LayoutOrder end)
-        local oldest = rows[1]
-        if ui.logEntries then
-            for i = #ui.logEntries, 1, -1 do
-                if ui.logEntries[i].frame == oldest then
-                    table.remove(ui.logEntries, i)
-                end
-            end
-        end
-        oldest:Destroy()
+        rows[1]:Destroy()
     end
 end
 
