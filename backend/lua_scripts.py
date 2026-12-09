@@ -6,7 +6,6 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local SoundService = game:GetService("SoundService")
-local RunService = game:GetService("RunService")
 local LP = Players.LocalPlayer
 local req = (syn and syn.request) or http_request or request or (http and http.request) or (fluxus and fluxus.request) or (krnl and krnl.request)
 local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport) or (krnl and krnl.queue_on_teleport)
@@ -376,15 +375,14 @@ local function buildUI(title, onResetLogs)
 
     local logEntries = {}
 
-    local function stepTimers()
-        local now = os.clock()
+    local function refreshTimerLabels()
         local alive = {}
         for _, entry in ipairs(logEntries) do
             if entry.frame and entry.frame.Parent then
-                local age = math.max(0, math.floor(now - entry.createdAt))
+                local sec = entry.seconds or 0
                 if entry.timerLabel then
-                    entry.timerLabel.Text = tostring(age) .. "s"
-                    entry.timerLabel.TextColor3 = (age >= RESET_MIN_AGE) and WHITE or GREY
+                    entry.timerLabel.Text = tostring(sec) .. "s"
+                    entry.timerLabel.TextColor3 = (sec >= RESET_MIN_AGE) and WHITE or GREY
                 end
                 table.insert(alive, entry)
             end
@@ -392,28 +390,34 @@ local function buildUI(title, onResetLogs)
         logEntries = alive
     end
 
-    local hbConn = RunService.Heartbeat:Connect(stepTimers)
-    sg.Destroying:Connect(function()
-        if hbConn then hbConn:Disconnect() end
+    task.spawn(function()
+        while sg.Parent do
+            task.wait(1)
+            for _, entry in ipairs(logEntries) do
+                if entry.frame and entry.frame.Parent then
+                    entry.seconds = (entry.seconds or 0) + 1
+                end
+            end
+            refreshTimerLabels()
+        end
     end)
 
     local function clearLogsUI()
-        stepTimers()
-        local now = os.clock()
+        refreshTimerLabels()
         local removedCount = 0
-        local keptMinAge = nil
+        local keptMinWait = nil
         local remaining = {}
 
         for _, entry in ipairs(logEntries) do
             if entry.frame and entry.frame.Parent then
-                local age = now - entry.createdAt
-                if age >= RESET_MIN_AGE then
+                local sec = entry.seconds or 0
+                if sec >= RESET_MIN_AGE then
                     entry.frame:Destroy()
                     removedCount = removedCount + 1
                 else
-                    local waitLeft = math.ceil(RESET_MIN_AGE - age)
-                    if not keptMinAge or waitLeft < keptMinAge then
-                        keptMinAge = waitLeft
+                    local waitLeft = math.max(1, RESET_MIN_AGE - sec)
+                    if not keptMinWait or waitLeft < keptMinWait then
+                        keptMinWait = waitLeft
                     end
                     table.insert(remaining, entry)
                 end
@@ -425,14 +429,14 @@ local function buildUI(title, onResetLogs)
             onResetLogs()
         end
 
-        if removedCount > 0 and keptMinAge then
-            status.Text = ("Cleared %d log(s) (>=10s). Next ready in %ds."):format(removedCount, keptMinAge)
+        if removedCount > 0 and keptMinWait then
+            status.Text = ("Cleared %d log(s) (>=10s). Next ready in %ds."):format(removedCount, keptMinWait)
             status.TextColor3 = GREY
         elseif removedCount > 0 then
             status.Text = ("Cleared %d log(s) (>=10s)."):format(removedCount)
             status.TextColor3 = GREY
-        elseif keptMinAge then
-            status.Text = ("Cannot reset yet: logs need 10s (ready in %ds)."):format(keptMinAge)
+        elseif keptMinWait then
+            status.Text = ("Cannot reset yet: logs need 10s (ready in %ds)."):format(keptMinWait)
             status.TextColor3 = GREY
         else
             status.Text = "No logs to reset."
@@ -679,7 +683,6 @@ end
 local rowOrder = 0
 local function addRow(ui, text, color, btnText, onClick, name, image, playAlertOnAdd)
     rowOrder = rowOrder - 1
-    local createdAt = os.clock()
     local row = new("Frame", {
         Size = UDim2.new(1, 0, 0, 46),
         BackgroundColor3 = BG_ROW,
@@ -735,7 +738,7 @@ local function addRow(ui, text, color, btnText, onClick, name, image, playAlertO
         table.insert(ui.logEntries, {
             frame = row,
             timerLabel = timerLabel,
-            createdAt = createdAt
+            seconds = 0
         })
     end
 
