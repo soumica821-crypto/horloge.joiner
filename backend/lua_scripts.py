@@ -1,5 +1,25 @@
-import json
-from brainrot import BRAINROTS, BY_NAME
+import importlib.util
+from pathlib import Path
+
+def _load_brainrot_module():
+    candidates = [
+        Path(__file__).resolve().parent / "brainrot.py",
+        Path(__file__).resolve().parent.parent / "brainrot.py",
+        Path.cwd() / "brainrot.py",
+        Path.cwd() / "backend" / "brainrot.py",
+    ]
+    for path in candidates:
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("brainrot", str(path))
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+    raise ModuleNotFoundError(f"brainrot.py introuvable dans : {[str(p) for p in candidates]}")
+
+_br_mod = _load_brainrot_module()
+BRAINROTS = _br_mod.BRAINROTS
+BY_NAME = _br_mod.BY_NAME
 
 COMMON = r'''
 if not game:IsLoaded() then game.Loaded:Wait() end
