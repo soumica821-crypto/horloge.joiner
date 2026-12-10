@@ -272,7 +272,7 @@ _RAW = [
     ("La Vacca Prese Presente", "Secret", 600_000, "3/32/La_Present_Vacca.png"),
     ("Reindeer Tralala", "Secret", 600_000, "9/9c/Reindeer_Tralala.png"),
     ("Extinct Matteo", "Secret", 625_000, "6/63/Extinct_Matteo.png"),
-    ("Las Tralaleritas", "Secret", 650_000, "c/cb/Las_Tralalaleritas.png"),
+    ("Las Tralaleritas", "Secret", 650_000, "c/cb/Las_Tralaleritas.png"),
     ("Pumpkini Spyderini", "Secret", 650_000, "0/0d/PumpkiniSpyderini.png"),
     ("Rocco Disco", "Secret", 650_000, "5/55/Rocco_Discoooooo.png"),
     ("Frankentteo", "Secret", 700_000, "6/60/Frankentteo.png"),
@@ -689,13 +689,19 @@ local configState = {
     soundId = DEFAULT_SOUND_ID,
     hasCustomCode = false,
     minValue = 0,
-    brainrotModes = {} -- [lowerName] = "wl" | "bl"
+    brainrotModes = {}, -- [lowerName] = "wl" | "bl"
+    brainrotDisabled = {} -- [lowerName] = true (OFF toggle)
 }
 
 local knownBrainrots = {}
 local knownSet = {}
+local function normalizeBrainrotName(name)
+    local s = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
+    return string.lower(s)
+end
+
 local function registerBrainrot(name)
-    local raw = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local raw = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
     if raw == "" then return end
     local low = string.lower(raw)
     if not knownSet[low] then
@@ -708,15 +714,14 @@ for _, n in ipairs(BRAINROT_CATALOG) do
     registerBrainrot(n)
 end
 pcall(function()
-    for _, a in ipairs(ReplicatedStorage.Models.Animals:GetChildren()) do
-        registerBrainrot(a.Name)
+    local models = ReplicatedStorage:FindFirstChild("Models")
+    local animals = models and models:FindFirstChild("Animals")
+    if animals then
+        for _, a in ipairs(animals:GetChildren()) do
+            registerBrainrot(a.Name)
+        end
     end
 end)
-
-local function normalizeBrainrotName(name)
-    local s = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    return string.lower(s)
-end
 
 local function parseShortNumber(raw)
     local s = string.lower(tostring(raw or ""):gsub("%s+", ""):gsub(",", "."))
@@ -765,7 +770,8 @@ local function saveLocalConfig()
             soundId = configState.soundId,
             hasCustomCode = configState.hasCustomCode,
             minValue = configState.minValue or 0,
-            brainrotModes = configState.brainrotModes or {}
+            brainrotModes = configState.brainrotModes or {},
+            brainrotDisabled = configState.brainrotDisabled or {}
         }))
     end)
 end
@@ -797,6 +803,17 @@ local function loadLocalConfig()
                     end
                 end
                 configState.brainrotModes = clean
+            end
+            if type(decoded.brainrotDisabled) == "table" then
+                local cleanOff = {}
+                for k, v in pairs(decoded.brainrotDisabled) do
+                    if v == true then
+                        local norm = normalizeBrainrotName(k)
+                        cleanOff[norm] = true
+                        registerBrainrot(k)
+                    end
+                end
+                configState.brainrotDisabled = cleanOff
             end
         end
     end)
@@ -958,8 +975,8 @@ local function guiParent()
 end
 
 local function hasAnyWhitelist()
-    for _, mode in pairs(configState.brainrotModes or {}) do
-        if mode == "wl" then
+    for key, mode in pairs(configState.brainrotModes or {}) do
+        if mode == "wl" and not (configState.brainrotDisabled and configState.brainrotDisabled[key]) then
             return true
         end
     end
@@ -970,6 +987,10 @@ local function shouldShowLog(log)
     if not log then return true end
     if log.name then registerBrainrot(log.name) end
     local key = normalizeBrainrotName(log.name)
+    if key ~= "" and configState.brainrotDisabled and configState.brainrotDisabled[key] then
+        return false
+    end
+
     local mode = configState.brainrotModes and configState.brainrotModes[key]
 
     if mode == "bl" then
@@ -1177,8 +1198,13 @@ local function buildUI(title, onResetLogs)
     new("UIListLayout", {Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, list)
     new("UIPadding", {PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 10)}, list)
 
+    local logEntries = {}
+    local rowOrder = 0
+    local rebuildLogsUI
+
     local function clearLogsUI()
         stopAlarm()
+        logEntries = {}
         for _, child in ipairs(list:GetChildren()) do
             if child:IsA("Frame") then
                 child:Destroy()
@@ -1194,7 +1220,7 @@ local function buildUI(title, onResetLogs)
 
     resetLogBtn.MouseButton1Click:Connect(clearLogsUI)
 
-    -- PAGE WL / BL BRAINROTS (LISTE COMPLETE + RECHERCHE / AJOUT)
+    -- PAGE WL / BL BRAINROTS (LISTE COMPLETE + BOUTON ON/OFF PAR ITEM)
     local filterPage = new("Frame", {
         Size = UDim2.new(1, -24, 1, -54),
         Position = UDim2.fromOffset(12, 48),
@@ -1285,13 +1311,22 @@ local function buildUI(title, onResetLogs)
                 end
             end
         end
+        for k, isOff in pairs(configState.brainrotDisabled or {}) do
+            if isOff and not seen[k] then
+                seen[k] = true
+                if query == "" or string.find(k, query, 1, true) then
+                    table.insert(names, k)
+                end
+            end
+        end
 
         table.sort(names, function(a, b) return string.lower(a) < string.lower(b) end)
 
         for idx, displayName in ipairs(names) do
             local key = normalizeBrainrotName(displayName)
+            local isOff = (configState.brainrotDisabled and configState.brainrotDisabled[key]) == true
             local mode = configState.brainrotModes[key]
-            local tag = (mode == "wl") and " [WL]" or ((mode == "bl") and " [BL]" or "")
+            local tag = isOff and " [OFF]" or ((mode == "wl") and " [WL]" or ((mode == "bl") and " [BL]" or ""))
 
             local item = new("Frame", {
                 Size = UDim2.new(1, 0, 0, 28),
@@ -1302,60 +1337,86 @@ local function buildUI(title, onResetLogs)
             corner(item, 4)
 
             new("TextLabel", {
-                Size = UDim2.new(1, -138, 1, 0),
+                Size = UDim2.new(1, -184, 1, 0),
                 Position = UDim2.fromOffset(8, 0),
                 BackgroundTransparency = 1,
                 Text = displayName .. tag,
                 Font = Enum.Font.GothamMedium,
                 TextSize = 11,
-                TextColor3 = WHITE,
+                TextColor3 = isOff and GREY or WHITE,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 TextTruncate = Enum.TextTruncate.AtEnd
             }, item)
 
+            local toggleOnOffBtn = new("TextButton", {
+                Size = UDim2.fromOffset(48, 20),
+                Position = UDim2.new(1, -178, 0.5, -10),
+                BackgroundColor3 = isOff and BTN_DARK or WHITE,
+                Text = isOff and "OFF" or "ON",
+                Font = Enum.Font.GothamBold,
+                TextSize = 10,
+                TextColor3 = isOff and GREY or BG_DARK,
+                BorderSizePixel = 0
+            }, item)
+            corner(toggleOnOffBtn, 3)
+
             local wlBtn = new("TextButton", {
                 Size = UDim2.fromOffset(38, 20),
-                Position = UDim2.new(1, -132, 0.5, -10),
-                BackgroundColor3 = (mode == "wl") and WHITE or BTN_DARK,
+                Position = UDim2.new(1, -126, 0.5, -10),
+                BackgroundColor3 = (not isOff and mode == "wl") and WHITE or BTN_DARK,
                 Text = "WL",
                 Font = Enum.Font.GothamBold,
                 TextSize = 10,
-                TextColor3 = (mode == "wl") and BG_DARK or WHITE,
+                TextColor3 = (not isOff and mode == "wl") and BG_DARK or WHITE,
                 BorderSizePixel = 0
             }, item)
             corner(wlBtn, 3)
 
             local blBtn = new("TextButton", {
                 Size = UDim2.fromOffset(38, 20),
-                Position = UDim2.new(1, -90, 0.5, -10),
-                BackgroundColor3 = (mode == "bl") and WHITE or BTN_DARK,
+                Position = UDim2.new(1, -84, 0.5, -10),
+                BackgroundColor3 = (not isOff and mode == "bl") and WHITE or BTN_DARK,
                 Text = "BL",
                 Font = Enum.Font.GothamBold,
                 TextSize = 10,
-                TextColor3 = (mode == "bl") and BG_DARK or WHITE,
+                TextColor3 = (not isOff and mode == "bl") and BG_DARK or WHITE,
                 BorderSizePixel = 0
             }, item)
             corner(blBtn, 3)
 
-            local offBtn = new("TextButton", {
-                Size = UDim2.fromOffset(40, 20),
-                Position = UDim2.new(1, -48, 0.5, -10),
+            local clrBtn = new("TextButton", {
+                Size = UDim2.fromOffset(36, 20),
+                Position = UDim2.new(1, -42, 0.5, -10),
                 BackgroundColor3 = BTN_DARK,
-                Text = "OFF",
+                Text = "CLR",
                 Font = Enum.Font.GothamBold,
                 TextSize = 10,
                 TextColor3 = GREY,
                 BorderSizePixel = 0
             }, item)
-            corner(offBtn, 3)
+            corner(clrBtn, 3)
+
+            toggleOnOffBtn.MouseButton1Click:Connect(function()
+                local nextOff = not ((configState.brainrotDisabled and configState.brainrotDisabled[key]) == true)
+                configState.brainrotDisabled[key] = nextOff or nil
+                if nextOff then
+                    stopAlarm()
+                end
+                saveLocalConfig()
+                refreshFilterList()
+                if rebuildLogsUI then rebuildLogsUI(false) end
+            end)
 
             wlBtn.MouseButton1Click:Connect(function()
+                configState.brainrotDisabled[key] = nil
                 configState.brainrotModes[key] = (mode == "wl") and nil or "wl"
                 saveLocalConfig()
                 refreshFilterList()
+                if rebuildLogsUI then rebuildLogsUI(false) end
             end)
 
             blBtn.MouseButton1Click:Connect(function()
+                configState.brainrotDisabled[key] = nil
                 local nextMode = (mode == "bl") and nil or "bl"
                 configState.brainrotModes[key] = nextMode
                 if nextMode == "bl" then
@@ -1363,12 +1424,15 @@ local function buildUI(title, onResetLogs)
                 end
                 saveLocalConfig()
                 refreshFilterList()
+                if rebuildLogsUI then rebuildLogsUI(false) end
             end)
 
-            offBtn.MouseButton1Click:Connect(function()
+            clrBtn.MouseButton1Click:Connect(function()
                 configState.brainrotModes[key] = nil
+                configState.brainrotDisabled[key] = nil
                 saveLocalConfig()
                 refreshFilterList()
+                if rebuildLogsUI then rebuildLogsUI(false) end
             end)
         end
     end
@@ -1557,6 +1621,7 @@ local function buildUI(title, onResetLogs)
             minValInfo.Text = "Active min: None (all values)"
             minValInfo.TextColor3 = GREY
             saveLocalConfig()
+            if rebuildLogsUI then rebuildLogsUI(false) end
             return
         end
         local parsed = parseShortNumber(raw)
@@ -1566,6 +1631,7 @@ local function buildUI(title, onResetLogs)
             minValInfo.Text = "Active min: " .. tostring(parsed)
             minValInfo.TextColor3 = WHITE
             saveLocalConfig()
+            if rebuildLogsUI then rebuildLogsUI(false) end
         end
     end
 
@@ -1581,6 +1647,7 @@ local function buildUI(title, onResetLogs)
         minValInfo.Text = "Active min: None (all values)"
         minValInfo.TextColor3 = GREY
         saveLocalConfig()
+        if rebuildLogsUI then rebuildLogsUI(false) end
     end)
 
     local function syncAlarmBtn()
@@ -1668,117 +1735,171 @@ local function buildUI(title, onResetLogs)
         end
     end)
 
-    return {
+    local uiObj = {
         main = main,
         status = status,
         stats = stats,
         button = button,
         list = list,
-        clearLogsUI = clearLogsUI
+        clearLogsUI = clearLogsUI,
+        pushLogEntry = nil,
+        refreshVisibleLogs = nil
     }
-end
 
-local imgCache = {}
-local getasset = getcustomasset or getsynasset
-local function webImage(url)
-    if not url or not getasset or not writefile or not req then return nil end
-    if imgCache[url] ~= nil then return imgCache[url] or nil end
-    imgCache[url] = false
-    local ok, res = pcall(req, {Url = url, Method = "GET", Headers = {["Accept"] = "image/png"}})
-    if ok and res and res.StatusCode == 200 and res.Body then
-        pcall(function() if makefolder and not (isfolder and isfolder("horloge")) then makefolder("horloge") end end)
-        local path = "horloge/" .. HttpService:GenerateGUID(false) .. ".png"
-        local ok2, asset = pcall(function() writefile(path, res.Body); return getasset(path) end)
-        if ok2 and asset then imgCache[url] = asset; return asset end
-    end
-    return nil
-end
-
-local function brainrotPic(parent, name, url)
-    local resolvedUrl = url
-    if (not resolvedUrl or resolvedUrl == "") and name then
-        local meta = BRAINROT_META[normalizeBrainrotName(name)]
-        if meta and meta.image and meta.image ~= "" then
-            resolvedUrl = meta.image
+    local imgCache = {}
+    local getasset = getcustomasset or getsynasset
+    local function webImage(url)
+        if not url or not getasset or not writefile or not req then return nil end
+        if imgCache[url] ~= nil then return imgCache[url] or nil end
+        imgCache[url] = false
+        local ok, res = pcall(req, {Url = url, Method = "GET", Headers = {["Accept"] = "image/png"}})
+        if ok and res and res.StatusCode == 200 and res.Body then
+            pcall(function() if makefolder and not (isfolder and isfolder("horloge")) then makefolder("horloge") end end)
+            local path = "horloge/" .. HttpService:GenerateGUID(false) .. ".png"
+            local ok2, asset = pcall(function() writefile(path, res.Body); return getasset(path) end)
+            if ok2 and asset then imgCache[url] = asset; return asset end
         end
+        return nil
     end
 
-    local box = new("Frame", {
-        Size = UDim2.fromOffset(36, 36),
-        Position = UDim2.fromOffset(5, 5),
-        BackgroundColor3 = BG_DARK,
-        BorderSizePixel = 0
-    }, parent)
-    corner(box, 5)
-    new("UIStroke", {Color = WHITE, Transparency = 0.82, Thickness = 1}, box)
-
-    task.spawn(function()
-        if not resolvedUrl or resolvedUrl == "" then return end
-        local asset = webImage(resolvedUrl)
-        if asset then
-            new("ImageLabel", {
-                Size = UDim2.fromScale(1, 1),
-                BackgroundTransparency = 1,
-                Image = asset,
-                ScaleType = Enum.ScaleType.Fit
-            }, box)
+    local function brainrotPic(parent, name, url)
+        local resolvedUrl = url
+        if (not resolvedUrl or resolvedUrl == "") and name then
+            local meta = BRAINROT_META[normalizeBrainrotName(name)]
+            if meta and meta.image and meta.image ~= "" then
+                resolvedUrl = meta.image
+            end
         end
-    end)
-end
 
-local rowOrder = 0
-local function addRow(ui, text, color, btnText, onClick, name, image, playAlertOnAdd)
-    rowOrder = rowOrder - 1
-    local row = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 46),
-        BackgroundColor3 = BG_ROW,
-        BorderSizePixel = 0,
-        LayoutOrder = rowOrder
-    }, ui.list)
-    corner(row, 5)
-    new("UIStroke", {Color = WHITE, Transparency = 0.88, Thickness = 1}, row)
-
-    if name then brainrotPic(row, name, image) end
-
-    new("TextLabel", {
-        Size = UDim2.new(1, (btnText and -84 or -16) - 46, 1, 0),
-        Position = UDim2.fromOffset(50, 0),
-        BackgroundTransparency = 1,
-        Text = text,
-        Font = Enum.Font.GothamMedium,
-        TextSize = 12,
-        TextColor3 = color or WHITE,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd
-    }, row)
-
-    if btnText then
-        local b = new("TextButton", {
-            Size = UDim2.fromOffset(68, 26),
-            Position = UDim2.new(1, -76, 0.5, -13),
-            BackgroundColor3 = WHITE,
-            Text = btnText,
-            Font = Enum.Font.GothamBold,
-            TextSize = 11,
-            TextColor3 = BG_DARK,
+        local box = new("Frame", {
+            Size = UDim2.fromOffset(36, 36),
+            Position = UDim2.fromOffset(5, 5),
+            BackgroundColor3 = BG_DARK,
             BorderSizePixel = 0
+        }, parent)
+        corner(box, 5)
+        new("UIStroke", {Color = WHITE, Transparency = 0.82, Thickness = 1}, box)
+
+        task.spawn(function()
+            if not resolvedUrl or resolvedUrl == "" then return end
+            local asset = webImage(resolvedUrl)
+            if asset and box and box.Parent then
+                new("ImageLabel", {
+                    Size = UDim2.fromScale(1, 1),
+                    BackgroundTransparency = 1,
+                    Image = asset,
+                    ScaleType = Enum.ScaleType.Fit
+                }, box)
+            end
+        end)
+    end
+
+    local function createRowWidget(entry)
+        local row = new("Frame", {
+            Size = UDim2.new(1, 0, 0, 46),
+            BackgroundColor3 = BG_ROW,
+            BorderSizePixel = 0,
+            LayoutOrder = entry.order
+        }, list)
+        corner(row, 5)
+        new("UIStroke", {Color = WHITE, Transparency = 0.88, Thickness = 1}, row)
+
+        if entry.name then brainrotPic(row, entry.name, entry.image) end
+
+        new("TextLabel", {
+            Size = UDim2.new(1, (entry.btnText and -84 or -16) - 46, 1, 0),
+            Position = UDim2.fromOffset(50, 0),
+            BackgroundTransparency = 1,
+            Text = entry.text,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 12,
+            TextColor3 = entry.color or WHITE,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd
         }, row)
-        corner(b, 4)
-        b.MouseButton1Click:Connect(onClick)
+
+        if entry.btnText and entry.onClick then
+            local b = new("TextButton", {
+                Size = UDim2.fromOffset(68, 26),
+                Position = UDim2.new(1, -76, 0.5, -13),
+                BackgroundColor3 = WHITE,
+                Text = entry.btnText,
+                Font = Enum.Font.GothamBold,
+                TextSize = 11,
+                TextColor3 = BG_DARK,
+                BorderSizePixel = 0
+            }, row)
+            corner(b, 4)
+            b.MouseButton1Click:Connect(entry.onClick)
+        end
     end
 
-    if playAlertOnAdd then
-        playAlarm(false)
+    rebuildLogsUI = function(playSoundForNew)
+        for _, child in ipairs(list:GetChildren()) do
+            if child:IsA("Frame") then
+                child:Destroy()
+            end
+        end
+
+        local visible = {}
+        for _, entry in ipairs(logEntries) do
+            if shouldShowLog(entry.filterMeta) then
+                table.insert(visible, entry)
+            end
+        end
+
+        while #visible > 50 do
+            table.remove(visible, 1)
+        end
+
+        for _, entry in ipairs(visible) do
+            createRowWidget(entry)
+        end
+
+        if playSoundForNew and #visible > 0 then
+            playAlarm(false)
+        end
     end
 
-    local rows = {}
-    for _, c in ipairs(ui.list:GetChildren()) do
-        if c:IsA("Frame") then table.insert(rows, c) end
+    uiObj.refreshVisibleLogs = function()
+        rebuildLogsUI(false)
     end
-    if #rows > 50 then
-        table.sort(rows, function(a, b) return a.LayoutOrder > b.LayoutOrder end)
-        rows[1]:Destroy()
+
+    uiObj.pushLogEntry = function(text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta)
+        if name then registerBrainrot(name) end
+        rowOrder = rowOrder - 1
+        local meta = filterMeta or {
+            name = name or "",
+            mutation = "",
+            value_text = text or ""
+        }
+        table.insert(logEntries, {
+            order = rowOrder,
+            text = text,
+            color = color or WHITE,
+            btnText = btnText,
+            onClick = onClick,
+            name = name,
+            image = image,
+            filterMeta = meta
+        })
+        if #logEntries > 120 then
+            table.remove(logEntries, 1)
+        end
+
+        local shown = shouldShowLog(meta)
+        rebuildLogsUI(shown and playAlertOnAdd == true)
+        return shown
     end
+
+    return uiObj
+end
+
+local function addRow(ui, text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta)
+    if ui and ui.pushLogEntry then
+        return ui.pushLogEntry(text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta)
+    end
+    return false
 end
 
 local function txt(o)
@@ -1804,7 +1925,11 @@ end
 
 local ANIMALS = {}
 pcall(function()
-    for _, a in ipairs(ReplicatedStorage.Models.Animals:GetChildren()) do ANIMALS[a.Name] = true end
+    local models = ReplicatedStorage:FindFirstChild("Models")
+    local animals = models and models:FindFirstChild("Animals")
+    if animals then
+        for _, a in ipairs(animals:GetChildren()) do ANIMALS[a.Name] = true end
+    end
 end)
 
 local function scan()
@@ -1938,24 +2063,24 @@ local since = auth.server_time
 while true do
     local data = call("POST", "/script/poll", {key = KEY, hwid = HWID, since = since})
     if data then
-        since = data.server_time
+        since = data.server_time or since
         local best
-        for _, log in ipairs(data.logs) do
-            if not seen[log.id] and log.job_id ~= game.JobId then
-                seen[log.id] = true
-                if shouldShowLog(log) then
-                    addRow(
-                        ui,
-                        ("%s [%s] %s"):format(log.name, log.mutation, log.value_text),
-                        TIER_COLORS[log.tier] or WHITE,
-                        "JOIN",
-                        function() joiningUntil = 0; join(log) end,
-                        log.name,
-                        log.image,
-                        true
-                    )
-                    if not best then best = log end
-                end
+        for _, log in ipairs(data.logs or {}) do
+            local dedupKey = tostring(log.id or "") .. ":" .. tostring(log.job_id or "")
+            if not seen[dedupKey] and log.job_id ~= game.JobId then
+                seen[dedupKey] = true
+                local shown = addRow(
+                    ui,
+                    ("%s [%s] %s"):format(log.name, log.mutation, log.value_text),
+                    TIER_COLORS[log.tier] or WHITE,
+                    "JOIN",
+                    function() joiningUntil = 0; join(log) end,
+                    log.name,
+                    log.image,
+                    true,
+                    log
+                )
+                if shown and not best then best = log end
             end
         end
         if best and autoJoin then join(best) end
@@ -1998,19 +2123,19 @@ cycle = function()
         setStatus("Scanning server " .. string.sub(game.JobId, 1, 8) .. "...", WHITE)
         local found, took = deepScan()
         local r, e = call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found, selfbot = true})
-        local audibleCount = 0
+        local anyShown = false
         for _, b in ipairs(found) do
             local pseudoLog = {
                 name = b.name,
                 mutation = b.mutation,
                 value_text = b.generation
             }
-            if shouldShowLog(pseudoLog) then
-                audibleCount = audibleCount + 1
-                addRow(ui, ("%s [%s] %s"):format(b.name, b.mutation, b.generation), WHITE, nil, nil, b.name, nil, false)
+            local shown = addRow(ui, ("%s [%s] %s"):format(b.name, b.mutation, b.generation), WHITE, nil, nil, b.name, nil, false, pseudoLog)
+            if shown then
+                anyShown = true
             end
         end
-        if audibleCount > 0 then
+        if anyShown then
             playAlarm(false)
         end
         if r then
