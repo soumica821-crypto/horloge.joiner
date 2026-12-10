@@ -1,3 +1,6 @@
+import json
+from brainrot import BRAINROTS, BY_NAME
+
 COMMON = r'''
 if not game:IsLoaded() then game.Loaded:Wait() end
 local HttpService = game:GetService("HttpService")
@@ -11,6 +14,7 @@ local req = (syn and syn.request) or http_request or request or (http and http.r
 local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport) or (krnl and krnl.queue_on_teleport)
 local API = "__API__"
 local BRAINROT_CATALOG = {__BRAINROT_CATALOG__}
+local BRAINROT_META = {__BRAINROT_META__}
 
 local BG_DARK = Color3.fromRGB(9, 9, 11)
 local BG_PANEL = Color3.fromRGB(18, 18, 22)
@@ -294,7 +298,11 @@ local function shouldShowLog(log)
 
     local minVal = tonumber(configState.minValue) or 0
     if minVal > 0 then
+        local meta = BRAINROT_META[key]
         local logVal = tonumber(log.numeric_value) or parseValueFromText(log.value_text)
+        if logVal == 0 and meta and meta.income then
+            logVal = tonumber(meta.income) or 0
+        end
         if logVal < minVal then
             return false
         end
@@ -501,7 +509,7 @@ local function buildUI(title, onResetLogs)
 
     resetLogBtn.MouseButton1Click:Connect(clearLogsUI)
 
-    -- PAGE WL / BL BRAINROTS (LISTE COMPLETE + RECHERCHE / AJOUT)
+    -- PAGE WL / BL BRAINROTS (LISTE COMPLETE DE BRAINROT.PY + RECHERCHE / AJOUT)
     local filterPage = new("Frame", {
         Size = UDim2.new(1, -24, 1, -54),
         Position = UDim2.fromOffset(12, 48),
@@ -597,7 +605,7 @@ local function buildUI(title, onResetLogs)
 
         for idx, displayName in ipairs(names) do
             local key = normalizeBrainrotName(displayName)
-            local mode = configState.brainrotModes[key] -- nil, "wl", ou "bl"
+            local mode = configState.brainrotModes[key]
             local tag = (mode == "wl") and " [WL]" or ((mode == "bl") and " [BL]" or "")
 
             local item = new("Frame", {
@@ -993,6 +1001,14 @@ local function webImage(url)
 end
 
 local function brainrotPic(parent, name, url)
+    local resolvedUrl = url
+    if (not resolvedUrl or resolvedUrl == "") and name then
+        local meta = BRAINROT_META[normalizeBrainrotName(name)]
+        if meta and meta.image and meta.image ~= "" then
+            resolvedUrl = meta.image
+        end
+    end
+
     local box = new("Frame", {
         Size = UDim2.fromOffset(36, 36),
         Position = UDim2.fromOffset(5, 5),
@@ -1003,8 +1019,8 @@ local function brainrotPic(parent, name, url)
     new("UIStroke", {Color = WHITE, Transparency = 0.82, Thickness = 1}, box)
 
     task.spawn(function()
-        if not url or url == "" then return end
-        local asset = webImage(url)
+        if not resolvedUrl or resolvedUrl == "" then return end
+        local asset = webImage(resolvedUrl)
         if asset then
             new("ImageLabel", {
                 Size = UDim2.fromScale(1, 1),
@@ -1345,32 +1361,43 @@ end
 '''
 
 
-def _format_lua_catalog(brainrots=None) -> str:
-    if not brainrots:
-        return '"Nobini"'
-    items = []
+def _lua_str(val: str) -> str:
+    return json.dumps(str(val or ""), ensure_ascii=False)
+
+
+def _build_catalog_lua(brainrots_list) -> tuple[str, str]:
+    names_lua = []
+    meta_lua = []
     seen = set()
-    for item in brainrots:
-        if isinstance(item, dict):
-            name = item.get("name") or item.get("label") or ""
-        else:
-            name = str(item or "")
-        cleaned = " ".join(name.strip().split())
+
+    for item in (brainrots_list or []):
+        raw_name = item.get("name", "") if isinstance(item, dict) else str(item or "")
+        cleaned = " ".join(raw_name.strip().split())
         if not cleaned:
             continue
         low = cleaned.lower()
         if low in seen:
             continue
         seen.add(low)
-        escaped = cleaned.replace("\\", "\\\\").replace('"', '\\"')
-        items.append(f'"{escaped}"')
-    return ", ".join(items) if items else '"Nobini"'
+        names_lua.append(_lua_str(cleaned))
+
+        if isinstance(item, dict):
+            rarity = _lua_str(item.get("rarity", ""))
+            income = float(item.get("income", 0) or 0)
+            image = _lua_str(item.get("image", ""))
+            meta_lua.append(
+                f"[{_lua_str(low)}] = {{rarity = {rarity}, income = {income}, image = {image}}}"
+            )
+
+    return ", ".join(names_lua), ", ".join(meta_lua)
 
 
-def render(template: str, api: str, bot_token: str = "", brainrots=None) -> str:
-    catalog_lua = _format_lua_catalog(brainrots)
+def render(template: str, api: str, bot_token: str = "", brainrots_list=None) -> str:
+    source_list = brainrots_list if brainrots_list is not None else BRAINROTS
+    catalog_lua, meta_lua = _build_catalog_lua(source_list)
     return (
         template.replace("__API__", api)
         .replace("__BOT_TOKEN__", bot_token)
         .replace("__BRAINROT_CATALOG__", catalog_lua)
+        .replace("__BRAINROT_META__", meta_lua)
     )
