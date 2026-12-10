@@ -27,8 +27,46 @@ local ALARM_DURATION = 6
 local configState = {
     alarmEnabled = true,
     soundId = DEFAULT_SOUND_ID,
-    hasCustomCode = false
+    hasCustomCode = false,
+    minValue = 0,
+    brainrotModes = {} -- [lowerName] = "wl" | "bl"
 }
+
+local function normalizeBrainrotName(name)
+    local s = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    return string.lower(s)
+end
+
+local function parseShortNumber(raw)
+    local s = string.lower(tostring(raw or ""):gsub("%s+", ""):gsub(",", "."))
+    if s == "" then return nil end
+    local numPart, suffix = string.match(s, "^([%d%.]+)([a-z]*)$")
+    local n = tonumber(numPart)
+    if not n then return nil end
+    local mult = 1
+    if suffix == "k" then
+        mult = 1e3
+    elseif suffix == "m" then
+        mult = 1e6
+    elseif suffix == "b" then
+        mult = 1e9
+    elseif suffix == "t" then
+        mult = 1e12
+    elseif suffix == "qd" or suffix == "q" then
+        mult = 1e15
+    elseif suffix ~= "" then
+        return nil
+    end
+    return math.floor(n * mult + 0.5)
+end
+
+local function parseValueFromText(valText)
+    local s = tostring(valText or "")
+    -- Cherche un nombre suivi optionnellement d'un suffixe (k, m, b, t, qd) avant /s ou fin
+    local token = string.match(s, "([%d%.,]+%s*[kKmMbBtTqQdD]*)")
+    if not token then return 0 end
+    return parseShortNumber(token) or 0
+end
 
 local function normalizeSoundId(raw)
     local s = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -45,7 +83,9 @@ local function saveLocalConfig()
         writefile(CONFIG_FILE, HttpService:JSONEncode({
             alarmEnabled = configState.alarmEnabled,
             soundId = configState.soundId,
-            hasCustomCode = configState.hasCustomCode
+            hasCustomCode = configState.hasCustomCode,
+            minValue = configState.minValue or 0,
+            brainrotModes = configState.brainrotModes or {}
         }))
     end)
 end
@@ -63,6 +103,18 @@ local function loadLocalConfig()
             end
             if decoded.soundId then
                 configState.soundId = normalizeSoundId(decoded.soundId)
+            end
+            if type(decoded.minValue) == "number" and decoded.minValue >= 0 then
+                configState.minValue = math.floor(decoded.minValue)
+            end
+            if type(decoded.brainrotModes) == "table" then
+                local clean = {}
+                for k, v in pairs(decoded.brainrotModes) do
+                    if v == "wl" or v == "bl" then
+                        clean[normalizeBrainrotName(k)] = v
+                    end
+                end
+                configState.brainrotModes = clean
             end
         end
     end)
@@ -194,6 +246,42 @@ local function guiParent()
     return LP:WaitForChild("PlayerGui")
 end
 
+local function hasAnyWhitelist()
+    for _, mode in pairs(configState.brainrotModes or {}) do
+        if mode == "wl" then
+            return true
+        end
+    end
+    return false
+end
+
+local function shouldShowLog(log)
+    if not log then return true end
+    local key = normalizeBrainrotName(log.name)
+    local mode = configState.brainrotModes and configState.brainrotModes[key]
+
+    -- Blacklist : jamais affiché pour ce joueur
+    if mode == "bl" then
+        return false
+    end
+
+    -- Si le joueur a coché au moins un WL, seuls les brainrots en WL passent
+    if hasAnyWhitelist() and mode ~= "wl" then
+        return false
+    end
+
+    -- Filtre valeur minimum (ex: 20m -> 20000000, 1b -> 1000000000)
+    local minVal = tonumber(configState.minValue) or 0
+    if minVal > 0 then
+        local logVal = tonumber(log.numeric_value) or parseValueFromText(log.value_text)
+        if logVal < minVal then
+            return false
+        end
+    end
+
+    return true
+end
+
 local PANEL_W, PANEL_H = 560, 340
 local MINI_W, MINI_H = 560, 62
 
@@ -237,7 +325,7 @@ local function buildUI(title, onResetLogs)
     }, header)
 
     new("TextLabel", {
-        Size = UDim2.new(0, 220, 1, 0),
+        Size = UDim2.new(0, 195, 1, 0),
         Position = UDim2.fromOffset(14, 0),
         BackgroundTransparency = 1,
         Text = string.upper(title),
@@ -248,8 +336,8 @@ local function buildUI(title, onResetLogs)
     }, header)
 
     local tabLogsBtn = new("TextButton", {
-        Size = UDim2.fromOffset(72, 26),
-        Position = UDim2.new(1, -218, 0.5, -13),
+        Size = UDim2.fromOffset(64, 26),
+        Position = UDim2.new(1, -284, 0.5, -13),
         BackgroundColor3 = WHITE,
         Text = "LOGS",
         Font = Enum.Font.GothamBold,
@@ -260,9 +348,23 @@ local function buildUI(title, onResetLogs)
     }, header)
     corner(tabLogsBtn, 4)
 
+    local tabFilterBtn = new("TextButton", {
+        Size = UDim2.fromOffset(74, 26),
+        Position = UDim2.new(1, -214, 0.5, -13),
+        BackgroundColor3 = BTN_DARK,
+        Text = "WL / BL",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = WHITE,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, header)
+    corner(tabFilterBtn, 4)
+    new("UIStroke", {Color = WHITE, Transparency = 0.7, Thickness = 1}, tabFilterBtn)
+
     local tabConfigBtn = new("TextButton", {
         Size = UDim2.fromOffset(78, 26),
-        Position = UDim2.new(1, -140, 0.5, -13),
+        Position = UDim2.new(1, -134, 0.5, -13),
         BackgroundColor3 = BTN_DARK,
         Text = "CONFIG",
         Font = Enum.Font.GothamBold,
@@ -288,6 +390,7 @@ local function buildUI(title, onResetLogs)
     corner(mini, 4)
     new("UIStroke", {Color = WHITE, Transparency = 0.7, Thickness = 1}, mini)
 
+    -- PAGE LOGS
     local logsPage = new("Frame", {
         Size = UDim2.new(1, -24, 1, -54),
         Position = UDim2.fromOffset(12, 48),
@@ -377,6 +480,169 @@ local function buildUI(title, onResetLogs)
 
     resetLogBtn.MouseButton1Click:Connect(clearLogsUI)
 
+    -- PAGE WL / BL BRAINROTS
+    local filterPage = new("Frame", {
+        Size = UDim2.new(1, -24, 1, -54),
+        Position = UDim2.fromOffset(12, 48),
+        BackgroundTransparency = 1,
+        Visible = false
+    }, main)
+
+    local filterBox = new("Frame", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundColor3 = BG_PANEL,
+        BorderSizePixel = 0
+    }, filterPage)
+    corner(filterBox, 5)
+    new("UIStroke", {Color = WHITE, Transparency = 0.8, Thickness = 1}, filterBox)
+
+    local brInput = new("TextBox", {
+        Size = UDim2.new(1, -108, 0, 32),
+        Position = UDim2.fromOffset(10, 10),
+        BackgroundColor3 = BG_ROW,
+        Text = "",
+        PlaceholderText = "Brainrot name (ex: Nobini)...",
+        PlaceholderColor3 = DIM_GREY,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
+        TextColor3 = WHITE,
+        ClearTextOnFocus = false,
+        BorderSizePixel = 0,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, filterBox)
+    corner(brInput, 4)
+    new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, brInput)
+    new("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8)}, brInput)
+
+    local addWlBtn = new("TextButton", {
+        Size = UDim2.fromOffset(42, 32),
+        Position = UDim2.new(1, -92, 0, 10),
+        BackgroundColor3 = WHITE,
+        Text = "WL",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = BG_DARK,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, filterBox)
+    corner(addWlBtn, 4)
+
+    local addBlBtn = new("TextButton", {
+        Size = UDim2.fromOffset(42, 32),
+        Position = UDim2.new(1, -46, 0, 10),
+        BackgroundColor3 = BTN_DARK,
+        Text = "BL",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = WHITE,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, filterBox)
+    corner(addBlBtn, 4)
+    new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, addBlBtn)
+
+    local filterList = new("ScrollingFrame", {
+        Size = UDim2.new(1, -20, 1, -54),
+        Position = UDim2.fromOffset(10, 48),
+        BackgroundColor3 = BG_DARK,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 4,
+        ScrollBarImageColor3 = WHITE,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y
+    }, filterPage)
+    corner(filterList, 4)
+    new("UIStroke", {Color = WHITE, Transparency = 0.85, Thickness = 1}, filterList)
+    new("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, filterList)
+    new("UIPadding", {PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5), PaddingLeft = UDim.new(0, 5), PaddingRight = UDim.new(0, 8)}, filterList)
+
+    local refreshFilterList
+    refreshFilterList = function()
+        for _, child in ipairs(filterList:GetChildren()) do
+            if child:IsA("Frame") then
+                child:Destroy()
+            end
+        end
+        local keys = {}
+        for k, mode in pairs(configState.brainrotModes or {}) do
+            if mode == "wl" or mode == "bl" then
+                table.insert(keys, k)
+            end
+        end
+        table.sort(keys)
+        for idx, k in ipairs(keys) do
+            local mode = configState.brainrotModes[k]
+            local item = new("Frame", {
+                Size = UDim2.new(1, 0, 0, 28),
+                BackgroundColor3 = BG_ROW,
+                BorderSizePixel = 0,
+                LayoutOrder = idx
+            }, filterList)
+            corner(item, 4)
+            new("TextLabel", {
+                Size = UDim2.new(1, -120, 1, 0),
+                Position = UDim2.fromOffset(8, 0),
+                BackgroundTransparency = 1,
+                Text = k .. " [" .. string.upper(mode) .. "]",
+                Font = Enum.Font.GothamMedium,
+                TextSize = 11,
+                TextColor3 = WHITE,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd
+            }, item)
+
+            local swBtn = new("TextButton", {
+                Size = UDim2.fromOffset(54, 20),
+                Position = UDim2.new(1, -108, 0.5, -10),
+                BackgroundColor3 = (mode == "wl") and WHITE or BTN_DARK,
+                Text = (mode == "wl") and "SET BL" or "SET WL",
+                Font = Enum.Font.GothamBold,
+                TextSize = 10,
+                TextColor3 = (mode == "wl") and BG_DARK or WHITE,
+                BorderSizePixel = 0
+            }, item)
+            corner(swBtn, 3)
+
+            local delBtn = new("TextButton", {
+                Size = UDim2.fromOffset(44, 20),
+                Position = UDim2.new(1, -50, 0.5, -10),
+                BackgroundColor3 = BTN_DARK,
+                Text = "OFF",
+                Font = Enum.Font.GothamBold,
+                TextSize = 10,
+                TextColor3 = GREY,
+                BorderSizePixel = 0
+            }, item)
+            corner(delBtn, 3)
+
+            swBtn.MouseButton1Click:Connect(function()
+                configState.brainrotModes[k] = (mode == "wl") and "bl" or "wl"
+                saveLocalConfig()
+                refreshFilterList()
+            end)
+
+            delBtn.MouseButton1Click:Connect(function()
+                configState.brainrotModes[k] = nil
+                saveLocalConfig()
+                refreshFilterList()
+            end)
+        end
+    end
+
+    local function setBrainrotModeFromInput(targetMode)
+        local key = normalizeBrainrotName(brInput.Text)
+        if key == "" then return end
+        configState.brainrotModes[key] = targetMode
+        brInput.Text = ""
+        saveLocalConfig()
+        refreshFilterList()
+    end
+
+    addWlBtn.MouseButton1Click:Connect(function() setBrainrotModeFromInput("wl") end)
+    addBlBtn.MouseButton1Click:Connect(function() setBrainrotModeFromInput("bl") end)
+    refreshFilterList()
+
+    -- PAGE CONFIG
     local configPage = new("Frame", {
         Size = UDim2.new(1, -24, 1, -54),
         Position = UDim2.fromOffset(12, 48),
@@ -393,19 +659,19 @@ local function buildUI(title, onResetLogs)
     new("UIStroke", {Color = WHITE, Transparency = 0.8, Thickness = 1}, cfgBox)
 
     new("TextLabel", {
-        Size = UDim2.new(1, -24, 0, 22),
-        Position = UDim2.fromOffset(12, 12),
+        Size = UDim2.new(1, -24, 0, 18),
+        Position = UDim2.fromOffset(12, 8),
         BackgroundTransparency = 1,
-        Text = "ALARM",
+        Text = "ALARM & SONG CODE",
         Font = Enum.Font.GothamBold,
-        TextSize = 12,
+        TextSize = 11,
         TextColor3 = WHITE,
         TextXAlignment = Enum.TextXAlignment.Left
     }, cfgBox)
 
     local alarmToggleBtn = new("TextButton", {
-        Size = UDim2.fromOffset(150, 32),
-        Position = UDim2.fromOffset(12, 40),
+        Size = UDim2.fromOffset(130, 28),
+        Position = UDim2.fromOffset(12, 28),
         BackgroundColor3 = configState.alarmEnabled and WHITE or BTN_DARK,
         Text = configState.alarmEnabled and "ALARM : ON" or "ALARM : OFF",
         Font = Enum.Font.GothamBold,
@@ -417,27 +683,15 @@ local function buildUI(title, onResetLogs)
     corner(alarmToggleBtn, 4)
     new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, alarmToggleBtn)
 
-    new("TextLabel", {
-        Size = UDim2.new(1, -24, 0, 20),
-        Position = UDim2.fromOffset(12, 84),
-        BackgroundTransparency = 1,
-        Text = "SONG CODE",
-        Font = Enum.Font.GothamMedium,
-        TextSize = 11,
-        TextColor3 = GREY,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd
-    }, cfgBox)
-
     local soundInput = new("TextBox", {
-        Size = UDim2.new(1, -206, 0, 34),
-        Position = UDim2.fromOffset(12, 108),
+        Size = UDim2.new(1, -346, 0, 28),
+        Position = UDim2.fromOffset(150, 28),
         BackgroundColor3 = BG_ROW,
         Text = "",
-        PlaceholderText = "Enter song code...",
+        PlaceholderText = "Song code...",
         PlaceholderColor3 = DIM_GREY,
         Font = Enum.Font.GothamMedium,
-        TextSize = 12,
+        TextSize = 11,
         TextColor3 = WHITE,
         ClearTextOnFocus = true,
         BorderSizePixel = 0,
@@ -445,11 +699,11 @@ local function buildUI(title, onResetLogs)
     }, cfgBox)
     corner(soundInput, 4)
     new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, soundInput)
-    new("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8)}, soundInput)
+    new("UIPadding", {PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6)}, soundInput)
 
     local applySoundBtn = new("TextButton", {
-        Size = UDim2.fromOffset(88, 34),
-        Position = UDim2.new(1, -186, 0, 108),
+        Size = UDim2.fromOffset(82, 28),
+        Position = UDim2.new(1, -188, 0, 28),
         BackgroundColor3 = WHITE,
         Text = "APPLY",
         Font = Enum.Font.GothamBold,
@@ -461,8 +715,8 @@ local function buildUI(title, onResetLogs)
     corner(applySoundBtn, 4)
 
     local testSoundBtn = new("TextButton", {
-        Size = UDim2.fromOffset(88, 34),
-        Position = UDim2.new(1, -92, 0, 108),
+        Size = UDim2.fromOffset(88, 28),
+        Position = UDim2.new(1, -98, 0, 28),
         BackgroundColor3 = BTN_DARK,
         Text = "TEST SOUND",
         Font = Enum.Font.GothamBold,
@@ -475,8 +729,8 @@ local function buildUI(title, onResetLogs)
     new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, testSoundBtn)
 
     local cfgInfo = new("TextLabel", {
-        Size = UDim2.new(1, -24, 0, 22),
-        Position = UDim2.fromOffset(12, 152),
+        Size = UDim2.new(1, -24, 0, 18),
+        Position = UDim2.fromOffset(12, 60),
         BackgroundTransparency = 1,
         Text = configState.hasCustomCode and "Song code: Hidden (Custom)" or "Song code: Hidden (Default)",
         Font = Enum.Font.Gotham,
@@ -485,6 +739,109 @@ local function buildUI(title, onResetLogs)
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd
     }, cfgBox)
+
+    -- MIN VALUE FILTER (ex: 20m, 1b -> 1000000000)
+    new("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 18),
+        Position = UDim2.fromOffset(12, 86),
+        BackgroundTransparency = 1,
+        Text = "MIN VALUE FILTER (ex: 20m, 1b -> 1000000000)",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = WHITE,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, cfgBox)
+
+    local minValInput = new("TextBox", {
+        Size = UDim2.new(1, -196, 0, 30),
+        Position = UDim2.fromOffset(12, 108),
+        BackgroundColor3 = BG_ROW,
+        Text = (configState.minValue and configState.minValue > 0) and tostring(configState.minValue) or "",
+        PlaceholderText = "Ex: 20m ou 1b...",
+        PlaceholderColor3 = DIM_GREY,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
+        TextColor3 = WHITE,
+        ClearTextOnFocus = false,
+        BorderSizePixel = 0,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, cfgBox)
+    corner(minValInput, 4)
+    new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, minValInput)
+    new("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8)}, minValInput)
+
+    local applyMinBtn = new("TextButton", {
+        Size = UDim2.fromOffset(86, 30),
+        Position = UDim2.new(1, -178, 0, 108),
+        BackgroundColor3 = WHITE,
+        Text = "SET MIN",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = BG_DARK,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, cfgBox)
+    corner(applyMinBtn, 4)
+
+    local clearMinBtn = new("TextButton", {
+        Size = UDim2.fromOffset(80, 30),
+        Position = UDim2.new(1, -86, 0, 108),
+        BackgroundColor3 = BTN_DARK,
+        Text = "CLEAR",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = WHITE,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, cfgBox)
+    corner(clearMinBtn, 4)
+    new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, clearMinBtn)
+
+    local minValInfo = new("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 20),
+        Position = UDim2.fromOffset(12, 144),
+        BackgroundTransparency = 1,
+        Text = (configState.minValue and configState.minValue > 0) and ("Active min: " .. tostring(configState.minValue)) or "Active min: None (all values)",
+        Font = Enum.Font.Gotham,
+        TextSize = 11,
+        TextColor3 = GREY,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    }, cfgBox)
+
+    local function applyMinFromInput()
+        local raw = tostring(minValInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if raw == "" then
+            configState.minValue = 0
+            minValInput.Text = ""
+            minValInfo.Text = "Active min: None (all values)"
+            minValInfo.TextColor3 = GREY
+            saveLocalConfig()
+            return
+        end
+        local parsed = parseShortNumber(raw)
+        if parsed and parsed >= 0 then
+            configState.minValue = parsed
+            minValInput.Text = tostring(parsed)
+            minValInfo.Text = "Active min: " .. tostring(parsed)
+            minValInfo.TextColor3 = WHITE
+            saveLocalConfig()
+        end
+    end
+
+    applyMinBtn.MouseButton1Click:Connect(applyMinFromInput)
+    minValInput.FocusLost:Connect(function(enterPressed)
+        if enterPressed then
+            applyMinFromInput()
+        end
+    end)
+    clearMinBtn.MouseButton1Click:Connect(function()
+        configState.minValue = 0
+        minValInput.Text = ""
+        minValInfo.Text = "Active min: None (all values)"
+        minValInfo.TextColor3 = GREY
+        saveLocalConfig()
+    end)
 
     local function syncAlarmBtn()
         alarmToggleBtn.BackgroundColor3 = configState.alarmEnabled and WHITE or BTN_DARK
@@ -527,18 +884,21 @@ local function buildUI(title, onResetLogs)
     local activeTab = "logs"
     local function setTab(tabName)
         activeTab = tabName
-        local isLogs = (tabName == "logs")
-        logsPage.Visible = isLogs
-        configPage.Visible = not isLogs
+        logsPage.Visible = (tabName == "logs")
+        filterPage.Visible = (tabName == "filter")
+        configPage.Visible = (tabName == "config")
 
-        tabLogsBtn.BackgroundColor3 = isLogs and WHITE or BTN_DARK
-        tabLogsBtn.TextColor3 = isLogs and BG_DARK or WHITE
-
-        tabConfigBtn.BackgroundColor3 = (not isLogs) and WHITE or BTN_DARK
-        tabConfigBtn.TextColor3 = (not isLogs) and BG_DARK or WHITE
+        local function styleTab(btn, active)
+            btn.BackgroundColor3 = active and WHITE or BTN_DARK
+            btn.TextColor3 = active and BG_DARK or WHITE
+        end
+        styleTab(tabLogsBtn, tabName == "logs")
+        styleTab(tabFilterBtn, tabName == "filter")
+        styleTab(tabConfigBtn, tabName == "config")
     end
 
     tabLogsBtn.MouseButton1Click:Connect(function() setTab("logs") end)
+    tabFilterBtn.MouseButton1Click:Connect(function() refreshFilterList(); setTab("filter") end)
     tabConfigBtn.MouseButton1Click:Connect(function() setTab("config") end)
 
     local minimized = false
@@ -546,13 +906,16 @@ local function buildUI(title, onResetLogs)
         minimized = not minimized
         if minimized then
             logsPage.Visible = false
+            filterPage.Visible = false
             configPage.Visible = false
             tabLogsBtn.Visible = false
+            tabFilterBtn.Visible = false
             tabConfigBtn.Visible = false
             main.Size = UDim2.fromOffset(MINI_W, MINI_H)
             mini.Text = "+"
         else
             tabLogsBtn.Visible = true
+            tabFilterBtn.Visible = true
             tabConfigBtn.Visible = true
             main.Size = UDim2.fromOffset(PANEL_W, PANEL_H)
             mini.Text = "-"
@@ -827,17 +1190,19 @@ while true do
         for _, log in ipairs(data.logs) do
             if not seen[log.id] and log.job_id ~= game.JobId then
                 seen[log.id] = true
-                addRow(
-                    ui,
-                    ("%s [%s] %s"):format(log.name, log.mutation, log.value_text),
-                    TIER_COLORS[log.tier] or WHITE,
-                    "JOIN",
-                    function() joiningUntil = 0; join(log) end,
-                    log.name,
-                    log.image,
-                    true
-                )
-                if not best then best = log end
+                if shouldShowLog(log) then
+                    addRow(
+                        ui,
+                        ("%s [%s] %s"):format(log.name, log.mutation, log.value_text),
+                        TIER_COLORS[log.tier] or WHITE,
+                        "JOIN",
+                        function() joiningUntil = 0; join(log) end,
+                        log.name,
+                        log.image,
+                        true
+                    )
+                    if not best then best = log end
+                end
             end
         end
         if best and autoJoin then join(best) end
