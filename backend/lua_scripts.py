@@ -10,6 +10,7 @@ local LP = Players.LocalPlayer
 local req = (syn and syn.request) or http_request or request or (http and http.request) or (fluxus and fluxus.request) or (krnl and krnl.request)
 local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport) or (krnl and krnl.queue_on_teleport)
 local API = "__API__"
+local BRAINROT_CATALOG = {__BRAINROT_CATALOG__}
 
 local BG_DARK = Color3.fromRGB(9, 9, 11)
 local BG_PANEL = Color3.fromRGB(18, 18, 22)
@@ -31,6 +32,27 @@ local configState = {
     minValue = 0,
     brainrotModes = {} -- [lowerName] = "wl" | "bl"
 }
+
+local knownBrainrots = {}
+local knownSet = {}
+local function registerBrainrot(name)
+    local raw = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if raw == "" then return end
+    local low = string.lower(raw)
+    if not knownSet[low] then
+        knownSet[low] = true
+        table.insert(knownBrainrots, raw)
+    end
+end
+
+for _, n in ipairs(BRAINROT_CATALOG) do
+    registerBrainrot(n)
+end
+pcall(function()
+    for _, a in ipairs(ReplicatedStorage.Models.Animals:GetChildren()) do
+        registerBrainrot(a.Name)
+    end
+end)
 
 local function normalizeBrainrotName(name)
     local s = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -62,7 +84,6 @@ end
 
 local function parseValueFromText(valText)
     local s = tostring(valText or "")
-    -- Cherche un nombre suivi optionnellement d'un suffixe (k, m, b, t, qd) avant /s ou fin
     local token = string.match(s, "([%d%.,]+%s*[kKmMbBtTqQdD]*)")
     if not token then return 0 end
     return parseShortNumber(token) or 0
@@ -111,7 +132,9 @@ local function loadLocalConfig()
                 local clean = {}
                 for k, v in pairs(decoded.brainrotModes) do
                     if v == "wl" or v == "bl" then
-                        clean[normalizeBrainrotName(k)] = v
+                        local norm = normalizeBrainrotName(k)
+                        clean[norm] = v
+                        registerBrainrot(k)
                     end
                 end
                 configState.brainrotModes = clean
@@ -257,20 +280,18 @@ end
 
 local function shouldShowLog(log)
     if not log then return true end
+    if log.name then registerBrainrot(log.name) end
     local key = normalizeBrainrotName(log.name)
     local mode = configState.brainrotModes and configState.brainrotModes[key]
 
-    -- Blacklist : jamais affiché pour ce joueur
     if mode == "bl" then
         return false
     end
 
-    -- Si le joueur a coché au moins un WL, seuls les brainrots en WL passent
     if hasAnyWhitelist() and mode ~= "wl" then
         return false
     end
 
-    -- Filtre valeur minimum (ex: 20m -> 20000000, 1b -> 1000000000)
     local minVal = tonumber(configState.minValue) or 0
     if minVal > 0 then
         local logVal = tonumber(log.numeric_value) or parseValueFromText(log.value_text)
@@ -480,7 +501,7 @@ local function buildUI(title, onResetLogs)
 
     resetLogBtn.MouseButton1Click:Connect(clearLogsUI)
 
-    -- PAGE WL / BL BRAINROTS
+    -- PAGE WL / BL BRAINROTS (LISTE COMPLETE + RECHERCHE / AJOUT)
     local filterPage = new("Frame", {
         Size = UDim2.new(1, -24, 1, -54),
         Position = UDim2.fromOffset(12, 48),
@@ -497,14 +518,14 @@ local function buildUI(title, onResetLogs)
     new("UIStroke", {Color = WHITE, Transparency = 0.8, Thickness = 1}, filterBox)
 
     local brInput = new("TextBox", {
-        Size = UDim2.new(1, -108, 0, 32),
-        Position = UDim2.fromOffset(10, 10),
+        Size = UDim2.new(1, -116, 0, 30),
+        Position = UDim2.fromOffset(10, 8),
         BackgroundColor3 = BG_ROW,
         Text = "",
-        PlaceholderText = "Brainrot name (ex: Nobini)...",
+        PlaceholderText = "Search or add brainrot...",
         PlaceholderColor3 = DIM_GREY,
         Font = Enum.Font.GothamMedium,
-        TextSize = 12,
+        TextSize = 11,
         TextColor3 = WHITE,
         ClearTextOnFocus = false,
         BorderSizePixel = 0,
@@ -514,36 +535,23 @@ local function buildUI(title, onResetLogs)
     new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, brInput)
     new("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8)}, brInput)
 
-    local addWlBtn = new("TextButton", {
-        Size = UDim2.fromOffset(42, 32),
-        Position = UDim2.new(1, -92, 0, 10),
-        BackgroundColor3 = WHITE,
-        Text = "WL",
-        Font = Enum.Font.GothamBold,
-        TextSize = 11,
-        TextColor3 = BG_DARK,
-        BorderSizePixel = 0,
-        AutoButtonColor = true
-    }, filterBox)
-    corner(addWlBtn, 4)
-
-    local addBlBtn = new("TextButton", {
-        Size = UDim2.fromOffset(42, 32),
-        Position = UDim2.new(1, -46, 0, 10),
+    local addCustomBtn = new("TextButton", {
+        Size = UDim2.fromOffset(98, 30),
+        Position = UDim2.new(1, -108, 0, 8),
         BackgroundColor3 = BTN_DARK,
-        Text = "BL",
+        Text = "+ ADD CUSTOM",
         Font = Enum.Font.GothamBold,
-        TextSize = 11,
+        TextSize = 10,
         TextColor3 = WHITE,
         BorderSizePixel = 0,
         AutoButtonColor = true
     }, filterBox)
-    corner(addBlBtn, 4)
-    new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, addBlBtn)
+    corner(addCustomBtn, 4)
+    new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, addCustomBtn)
 
     local filterList = new("ScrollingFrame", {
-        Size = UDim2.new(1, -20, 1, -54),
-        Position = UDim2.fromOffset(10, 48),
+        Size = UDim2.new(1, -20, 1, -48),
+        Position = UDim2.fromOffset(10, 42),
         BackgroundColor3 = BG_DARK,
         BorderSizePixel = 0,
         ScrollBarThickness = 4,
@@ -563,15 +571,35 @@ local function buildUI(title, onResetLogs)
                 child:Destroy()
             end
         end
-        local keys = {}
-        for k, mode in pairs(configState.brainrotModes or {}) do
-            if mode == "wl" or mode == "bl" then
-                table.insert(keys, k)
+
+        local query = string.lower((tostring(brInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")))
+        local names = {}
+        local seen = {}
+        for _, n in ipairs(knownBrainrots) do
+            local low = string.lower(n)
+            if not seen[low] then
+                seen[low] = true
+                if query == "" or string.find(low, query, 1, true) then
+                    table.insert(names, n)
+                end
             end
         end
-        table.sort(keys)
-        for idx, k in ipairs(keys) do
-            local mode = configState.brainrotModes[k]
+        for k, mode in pairs(configState.brainrotModes or {}) do
+            if (mode == "wl" or mode == "bl") and not seen[k] then
+                seen[k] = true
+                if query == "" or string.find(k, query, 1, true) then
+                    table.insert(names, k)
+                end
+            end
+        end
+
+        table.sort(names, function(a, b) return string.lower(a) < string.lower(b) end)
+
+        for idx, displayName in ipairs(names) do
+            local key = normalizeBrainrotName(displayName)
+            local mode = configState.brainrotModes[key] -- nil, "wl", ou "bl"
+            local tag = (mode == "wl") and " [WL]" or ((mode == "bl") and " [BL]" or "")
+
             local item = new("Frame", {
                 Size = UDim2.new(1, 0, 0, 28),
                 BackgroundColor3 = BG_ROW,
@@ -579,11 +607,12 @@ local function buildUI(title, onResetLogs)
                 LayoutOrder = idx
             }, filterList)
             corner(item, 4)
+
             new("TextLabel", {
-                Size = UDim2.new(1, -120, 1, 0),
+                Size = UDim2.new(1, -138, 1, 0),
                 Position = UDim2.fromOffset(8, 0),
                 BackgroundTransparency = 1,
-                Text = k .. " [" .. string.upper(mode) .. "]",
+                Text = displayName .. tag,
                 Font = Enum.Font.GothamMedium,
                 TextSize = 11,
                 TextColor3 = WHITE,
@@ -591,21 +620,33 @@ local function buildUI(title, onResetLogs)
                 TextTruncate = Enum.TextTruncate.AtEnd
             }, item)
 
-            local swBtn = new("TextButton", {
-                Size = UDim2.fromOffset(54, 20),
-                Position = UDim2.new(1, -108, 0.5, -10),
+            local wlBtn = new("TextButton", {
+                Size = UDim2.fromOffset(38, 20),
+                Position = UDim2.new(1, -132, 0.5, -10),
                 BackgroundColor3 = (mode == "wl") and WHITE or BTN_DARK,
-                Text = (mode == "wl") and "SET BL" or "SET WL",
+                Text = "WL",
                 Font = Enum.Font.GothamBold,
                 TextSize = 10,
                 TextColor3 = (mode == "wl") and BG_DARK or WHITE,
                 BorderSizePixel = 0
             }, item)
-            corner(swBtn, 3)
+            corner(wlBtn, 3)
 
-            local delBtn = new("TextButton", {
-                Size = UDim2.fromOffset(44, 20),
-                Position = UDim2.new(1, -50, 0.5, -10),
+            local blBtn = new("TextButton", {
+                Size = UDim2.fromOffset(38, 20),
+                Position = UDim2.new(1, -90, 0.5, -10),
+                BackgroundColor3 = (mode == "bl") and WHITE or BTN_DARK,
+                Text = "BL",
+                Font = Enum.Font.GothamBold,
+                TextSize = 10,
+                TextColor3 = (mode == "bl") and BG_DARK or WHITE,
+                BorderSizePixel = 0
+            }, item)
+            corner(blBtn, 3)
+
+            local offBtn = new("TextButton", {
+                Size = UDim2.fromOffset(40, 20),
+                Position = UDim2.new(1, -48, 0.5, -10),
                 BackgroundColor3 = BTN_DARK,
                 Text = "OFF",
                 Font = Enum.Font.GothamBold,
@@ -613,33 +654,36 @@ local function buildUI(title, onResetLogs)
                 TextColor3 = GREY,
                 BorderSizePixel = 0
             }, item)
-            corner(delBtn, 3)
+            corner(offBtn, 3)
 
-            swBtn.MouseButton1Click:Connect(function()
-                configState.brainrotModes[k] = (mode == "wl") and "bl" or "wl"
+            wlBtn.MouseButton1Click:Connect(function()
+                configState.brainrotModes[key] = (mode == "wl") and nil or "wl"
                 saveLocalConfig()
                 refreshFilterList()
             end)
 
-            delBtn.MouseButton1Click:Connect(function()
-                configState.brainrotModes[k] = nil
+            blBtn.MouseButton1Click:Connect(function()
+                configState.brainrotModes[key] = (mode == "bl") and nil or "bl"
+                saveLocalConfig()
+                refreshFilterList()
+            end)
+
+            offBtn.MouseButton1Click:Connect(function()
+                configState.brainrotModes[key] = nil
                 saveLocalConfig()
                 refreshFilterList()
             end)
         end
     end
 
-    local function setBrainrotModeFromInput(targetMode)
-        local key = normalizeBrainrotName(brInput.Text)
-        if key == "" then return end
-        configState.brainrotModes[key] = targetMode
+    brInput:GetPropertyChangedSignal("Text"):Connect(refreshFilterList)
+    addCustomBtn.MouseButton1Click:Connect(function()
+        local raw = tostring(brInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if raw == "" then return end
+        registerBrainrot(raw)
         brInput.Text = ""
-        saveLocalConfig()
         refreshFilterList()
-    end
-
-    addWlBtn.MouseButton1Click:Connect(function() setBrainrotModeFromInput("wl") end)
-    addBlBtn.MouseButton1Click:Connect(function() setBrainrotModeFromInput("bl") end)
+    end)
     refreshFilterList()
 
     -- PAGE CONFIG
@@ -740,7 +784,6 @@ local function buildUI(title, onResetLogs)
         TextTruncate = Enum.TextTruncate.AtEnd
     }, cfgBox)
 
-    -- MIN VALUE FILTER (ex: 20m, 1b -> 1000000000)
     new("TextLabel", {
         Size = UDim2.new(1, -24, 0, 18),
         Position = UDim2.fromOffset(12, 86),
@@ -1302,5 +1345,32 @@ end
 '''
 
 
-def render(template: str, api: str, bot_token: str = "") -> str:
-    return template.replace("__API__", api).replace("__BOT_TOKEN__", bot_token)
+def _format_lua_catalog(brainrots=None) -> str:
+    if not brainrots:
+        return '"Nobini"'
+    items = []
+    seen = set()
+    for item in brainrots:
+        if isinstance(item, dict):
+            name = item.get("name") or item.get("label") or ""
+        else:
+            name = str(item or "")
+        cleaned = " ".join(name.strip().split())
+        if not cleaned:
+            continue
+        low = cleaned.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        escaped = cleaned.replace("\\", "\\\\").replace('"', '\\"')
+        items.append(f'"{escaped}"')
+    return ", ".join(items) if items else '"Nobini"'
+
+
+def render(template: str, api: str, bot_token: str = "", brainrots=None) -> str:
+    catalog_lua = _format_lua_catalog(brainrots)
+    return (
+        template.replace("__API__", api)
+        .replace("__BOT_TOKEN__", bot_token)
+        .replace("__BRAINROT_CATALOG__", catalog_lua)
+    )
