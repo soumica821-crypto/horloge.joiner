@@ -803,20 +803,46 @@ local function loadLocalConfig()
 end
 loadLocalConfig()
 
-local alarmSound = Instance.new("Sound")
-alarmSound.Name = "HorlogeAlarmSound"
-alarmSound.SoundId = configState.soundId
-alarmSound.Volume = 0.85
-alarmSound.Parent = SoundService
+local function getOrCreateAlarmSound()
+    local existing = SoundService:FindFirstChild("HorlogeAlarmSound")
+    if existing and existing:IsA("Sound") then
+        for _, other in ipairs(SoundService:GetChildren()) do
+            if other ~= existing and other:IsA("Sound") and other.Name == "HorlogeAlarmSound" then
+                pcall(function() other:Stop(); other:Destroy() end)
+            end
+        end
+        return existing
+    end
+    local s = Instance.new("Sound")
+    s.Name = "HorlogeAlarmSound"
+    s.Looped = false
+    s.Volume = 0.85
+    s.SoundId = normalizeSoundId(configState.soundId)
+    s.Parent = SoundService
+    return s
+end
 
+local alarmSound = getOrCreateAlarmSound()
 local alarmToken = 0
+
+local function stopAlarm()
+    alarmToken = alarmToken + 1
+    pcall(function()
+        local s = getOrCreateAlarmSound()
+        s:Stop()
+        s.TimePosition = 0
+    end)
+end
+
 local function playAlarm(force)
     if not force and not configState.alarmEnabled then return end
     alarmToken = alarmToken + 1
     local currentToken = alarmToken
 
     pcall(function()
+        alarmSound = getOrCreateAlarmSound()
         alarmSound:Stop()
+        alarmSound.Looped = false
         alarmSound.SoundId = normalizeSoundId(configState.soundId)
         alarmSound.TimePosition = 0
         alarmSound:Play()
@@ -825,7 +851,10 @@ local function playAlarm(force)
     task.delay(ALARM_DURATION, function()
         if alarmToken == currentToken then
             pcall(function()
-                alarmSound:Stop()
+                if alarmSound then
+                    alarmSound:Stop()
+                    alarmSound.TimePosition = 0
+                end
             end)
         end
     end)
@@ -1149,6 +1178,7 @@ local function buildUI(title, onResetLogs)
     new("UIPadding", {PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 10)}, list)
 
     local function clearLogsUI()
+        stopAlarm()
         for _, child in ipairs(list:GetChildren()) do
             if child:IsA("Frame") then
                 child:Destroy()
@@ -1326,7 +1356,11 @@ local function buildUI(title, onResetLogs)
             end)
 
             blBtn.MouseButton1Click:Connect(function()
-                configState.brainrotModes[key] = (mode == "bl") and nil or "bl"
+                local nextMode = (mode == "bl") and nil or "bl"
+                configState.brainrotModes[key] = nextMode
+                if nextMode == "bl" then
+                    stopAlarm()
+                end
                 saveLocalConfig()
                 refreshFilterList()
             end)
@@ -1553,6 +1587,9 @@ local function buildUI(title, onResetLogs)
         alarmToggleBtn.BackgroundColor3 = configState.alarmEnabled and WHITE or BTN_DARK
         alarmToggleBtn.TextColor3 = configState.alarmEnabled and BG_DARK or WHITE
         alarmToggleBtn.Text = configState.alarmEnabled and "ALARM : ON" or "ALARM : OFF"
+        if not configState.alarmEnabled then
+            stopAlarm()
+        end
     end
 
     alarmToggleBtn.MouseButton1Click:Connect(function()
@@ -1565,9 +1602,11 @@ local function buildUI(title, onResetLogs)
         local raw = tostring(soundInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
         if raw == "" then return end
         local normalized = normalizeSoundId(raw)
+        stopAlarm()
         configState.soundId = normalized
         configState.hasCustomCode = true
         soundInput.Text = ""
+        alarmSound = getOrCreateAlarmSound()
         alarmSound.SoundId = normalized
         cfgInfo.Text = "Song code: Hidden (Custom)"
         cfgInfo.TextColor3 = WHITE
@@ -1959,8 +1998,20 @@ cycle = function()
         setStatus("Scanning server " .. string.sub(game.JobId, 1, 8) .. "...", WHITE)
         local found, took = deepScan()
         local r, e = call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found, selfbot = true})
+        local audibleCount = 0
         for _, b in ipairs(found) do
-            addRow(ui, ("%s [%s] %s"):format(b.name, b.mutation, b.generation), WHITE, nil, nil, b.name, nil, #found > 0)
+            local pseudoLog = {
+                name = b.name,
+                mutation = b.mutation,
+                value_text = b.generation
+            }
+            if shouldShowLog(pseudoLog) then
+                audibleCount = audibleCount + 1
+                addRow(ui, ("%s [%s] %s"):format(b.name, b.mutation, b.generation), WHITE, nil, nil, b.name, nil, false)
+            end
+        end
+        if audibleCount > 0 then
+            playAlarm(false)
         end
         if r then
             setStats(r)
