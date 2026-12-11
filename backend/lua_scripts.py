@@ -1019,7 +1019,7 @@ local function shouldShowLog(log)
 end
 
 local PANEL_W, PANEL_H = 560, 340
-local MINI_W, MINI_H = 560, 62
+local MINI_W, MINI_H = 560, 42
 local SIDEBAR_W = 104
 
 local function buildUI(title, onResetLogs)
@@ -1042,14 +1042,83 @@ local function buildUI(title, onResetLogs)
         BackgroundColor3 = BG_DARK,
         BorderSizePixel = 0,
         Active = true,
-        Draggable = true
+        Draggable = true,
+        ClipsDescendants = true
     }, sg)
     corner(main, 6)
     new("UIStroke", {Color = WHITE, Transparency = 0.65, Thickness = 1}, main)
 
+    local leftSidebar = new("Frame", {
+        Size = UDim2.new(0, SIDEBAR_W, 1, 0),
+        Position = UDim2.fromOffset(0, 0),
+        BackgroundColor3 = BG_PANEL,
+        BorderSizePixel = 0
+    }, main)
+    corner(leftSidebar, 6)
+    blackStroke(leftSidebar, 1.5, 0)
+    new("Frame", {
+        Size = UDim2.new(0, 1, 1, 0),
+        Position = UDim2.new(1, -1, 0, 0),
+        BackgroundColor3 = WHITE,
+        BackgroundTransparency = 0.85,
+        BorderSizePixel = 0
+    }, leftSidebar)
+
+    new("TextLabel", {
+        Size = UDim2.new(1, -12, 0, 28),
+        Position = UDim2.fromOffset(6, 7),
+        BackgroundTransparency = 1,
+        Text = "TABS",
+        Font = Enum.Font.GothamBlack,
+        TextSize = 11,
+        TextColor3 = GREY
+    }, leftSidebar)
+
+    local tabLogsBtn = new("TextButton", {
+        Size = UDim2.new(1, -16, 0, 34),
+        Position = UDim2.fromOffset(8, 48),
+        BackgroundColor3 = WHITE,
+        Text = "LOGS",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = BG_DARK,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, leftSidebar)
+    corner(tabLogsBtn, 5)
+    blackStroke(tabLogsBtn, 1.5, 0)
+
+    local tabFilterBtn = new("TextButton", {
+        Size = UDim2.new(1, -16, 0, 34),
+        Position = UDim2.fromOffset(8, 90),
+        BackgroundColor3 = BTN_DARK,
+        Text = "WL / BL",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = WHITE,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, leftSidebar)
+    corner(tabFilterBtn, 5)
+    blackStroke(tabFilterBtn, 1.5, 0)
+
+    local tabConfigBtn = new("TextButton", {
+        Size = UDim2.new(1, -16, 0, 34),
+        Position = UDim2.fromOffset(8, 132),
+        BackgroundColor3 = BTN_DARK,
+        Text = "CONFIG",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = WHITE,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, leftSidebar)
+    corner(tabConfigBtn, 5)
+    blackStroke(tabConfigBtn, 1.5, 0)
+
     local header = new("Frame", {
         Size = UDim2.new(1, -SIDEBAR_W, 0, 42),
-        Position = UDim2.fromOffset(0, 0),
+        Position = UDim2.fromOffset(SIDEBAR_W, 0),
         BackgroundColor3 = BG_PANEL,
         BorderSizePixel = 0
     }, main)
@@ -1088,79 +1157,12 @@ local function buildUI(title, onResetLogs)
     corner(mini, 4)
     blackStroke(mini, 1.5, 0)
 
-    local rightSidebar = new("Frame", {
-        Size = UDim2.new(0, SIDEBAR_W, 1, 0),
-        Position = UDim2.new(1, -SIDEBAR_W, 0, 0),
-        BackgroundColor3 = BG_PANEL,
-        BorderSizePixel = 0
-    }, main)
-    corner(rightSidebar, 6)
-    blackStroke(rightSidebar, 1.5, 0)
-    new("Frame", {
-        Size = UDim2.new(0, 1, 1, 0),
-        Position = UDim2.fromOffset(0, 0),
-        BackgroundColor3 = WHITE,
-        BackgroundTransparency = 0.85,
-        BorderSizePixel = 0
-    }, rightSidebar)
-
-    new("TextLabel", {
-        Size = UDim2.new(1, -12, 0, 28),
-        Position = UDim2.fromOffset(6, 7),
-        BackgroundTransparency = 1,
-        Text = "TABS",
-        Font = Enum.Font.GothamBlack,
-        TextSize = 11,
-        TextColor3 = GREY
-    }, rightSidebar)
-
-    local tabLogsBtn = new("TextButton", {
-        Size = UDim2.new(1, -16, 0, 34),
-        Position = UDim2.fromOffset(8, 48),
-        BackgroundColor3 = WHITE,
-        Text = "LOGS",
-        Font = Enum.Font.GothamBold,
-        TextSize = 11,
-        TextColor3 = BG_DARK,
-        BorderSizePixel = 0,
-        AutoButtonColor = true
-    }, rightSidebar)
-    corner(tabLogsBtn, 5)
-    blackStroke(tabLogsBtn, 1.5, 0)
-
-    local tabFilterBtn = new("TextButton", {
-        Size = UDim2.new(1, -16, 0, 34),
-        Position = UDim2.fromOffset(8, 90),
-        BackgroundColor3 = BTN_DARK,
-        Text = "WL / BL",
-        Font = Enum.Font.GothamBold,
-        TextSize = 11,
-        TextColor3 = WHITE,
-        BorderSizePixel = 0,
-        AutoButtonColor = true
-    }, rightSidebar)
-    corner(tabFilterBtn, 5)
-    blackStroke(tabFilterBtn, 1.5, 0)
-
-    local tabConfigBtn = new("TextButton", {
-        Size = UDim2.new(1, -16, 0, 34),
-        Position = UDim2.fromOffset(8, 132),
-        BackgroundColor3 = BTN_DARK,
-        Text = "CONFIG",
-        Font = Enum.Font.GothamBold,
-        TextSize = 11,
-        TextColor3 = WHITE,
-        BorderSizePixel = 0,
-        AutoButtonColor = true
-    }, rightSidebar)
-    corner(tabConfigBtn, 5)
-    blackStroke(tabConfigBtn, 1.5, 0)
-
-    local contentAreaW = -SIDEBAR_W - 20
+    local contentOffsetX = SIDEBAR_W + 12
+    local contentAreaW = -SIDEBAR_W - 24
 
     local logsPage = new("Frame", {
         Size = UDim2.new(1, contentAreaW, 1, -54),
-        Position = UDim2.fromOffset(12, 48),
+        Position = UDim2.fromOffset(contentOffsetX, 48),
         BackgroundTransparency = 1,
         Visible = true
     }, main)
@@ -1255,8 +1257,8 @@ local function buildUI(title, onResetLogs)
     resetLogBtn.MouseButton1Click:Connect(clearLogsUI)
 
     local filterPage = new("Frame", {
-        Size = UDim2.new(1, contentAreaW, 1, -24),
-        Position = UDim2.fromOffset(12, 12),
+        Size = UDim2.new(1, contentAreaW, 1, -54),
+        Position = UDim2.fromOffset(contentOffsetX, 48),
         BackgroundTransparency = 1,
         Visible = false
     }, main)
@@ -1310,7 +1312,7 @@ local function buildUI(title, onResetLogs)
         ScrollBarImageColor3 = WHITE,
         CanvasSize = UDim2.new(),
         AutomaticCanvasSize = Enum.AutomaticSize.Y
-    }, filterPage)
+    }, filterBox)
     corner(filterList, 4)
     new("UIStroke", {Color = WHITE, Transparency = 0.85, Thickness = 1}, filterList)
     new("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, filterList)
@@ -1435,7 +1437,7 @@ local function buildUI(title, onResetLogs)
 
             wlBtn.MouseButton1Click:Connect(function()
                 configState.brainrotDisabled[key] = nil
-                configState.brainrotModes[key] = (mode == "wl") and nil or "wl"
+                configState.brainrotModes[key] = (configState.brainrotModes[key] == "wl") and nil or "wl"
                 saveLocalConfig()
                 refreshFilterList()
                 if rebuildLogsUI then rebuildLogsUI(false) end
@@ -1443,7 +1445,7 @@ local function buildUI(title, onResetLogs)
 
             blBtn.MouseButton1Click:Connect(function()
                 configState.brainrotDisabled[key] = nil
-                local nextMode = (mode == "bl") and nil or "bl"
+                local nextMode = (configState.brainrotModes[key] == "bl") and nil or "bl"
                 configState.brainrotModes[key] = nextMode
                 if nextMode == "bl" then
                     stopAlarm()
@@ -1466,8 +1468,8 @@ local function buildUI(title, onResetLogs)
     refreshFilterList()
 
     local configPage = new("Frame", {
-        Size = UDim2.new(1, contentAreaW, 1, -24),
-        Position = UDim2.fromOffset(12, 12),
+        Size = UDim2.new(1, contentAreaW, 1, -54),
+        Position = UDim2.fromOffset(contentOffsetX, 48),
         BackgroundTransparency = 1,
         Visible = false
     }, main)
@@ -1627,7 +1629,7 @@ local function buildUI(title, onResetLogs)
         Text = (configState.minValue and configState.minValue > 0) and ("Active min: " .. tostring(configState.minValue)) or "Active min: None (all values)",
         Font = Enum.Font.Gotham,
         TextSize = 11,
-        TextColor3 = GREY,
+        TextColor3 = (configState.minValue and configState.minValue > 0) and WHITE or GREY,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd
     }, cfgBox)
@@ -1651,6 +1653,9 @@ local function buildUI(title, onResetLogs)
             minValInfo.TextColor3 = WHITE
             saveLocalConfig()
             if rebuildLogsUI then rebuildLogsUI(false) end
+        else
+            minValInfo.Text = "Invalid number (ex: 20m, 1b)"
+            minValInfo.TextColor3 = RED
         end
     end
 
@@ -1742,14 +1747,16 @@ local function buildUI(title, onResetLogs)
             logsPage.Visible = false
             filterPage.Visible = false
             configPage.Visible = false
-            rightSidebar.Visible = false
+            leftSidebar.Visible = false
+            header.Position = UDim2.fromOffset(0, 0)
             header.Size = UDim2.new(1, 0, 0, 42)
             TweenService:Create(main, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
                 Size = UDim2.fromOffset(MINI_W, MINI_H)
             }):Play()
             mini.Text = "+"
         else
-            rightSidebar.Visible = true
+            leftSidebar.Visible = true
+            header.Position = UDim2.fromOffset(SIDEBAR_W, 0)
             header.Size = UDim2.new(1, -SIDEBAR_W, 0, 42)
             TweenService:Create(main, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
                 Size = UDim2.fromOffset(PANEL_W, PANEL_H)
