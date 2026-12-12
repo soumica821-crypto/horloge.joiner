@@ -1,3 +1,4 @@
+
 import { useEffect, useRef, useState } from "react";
 import { Zap } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
@@ -9,16 +10,21 @@ import FiltersPanel from "@/components/FiltersPanel";
 
 const DIVISIONS = [
   ["", "All"],
-  ["king", "King"],
-  ["slave", "Slave"],
-  ["russian", "Russian"],
+  ["promax", "Promax"],
+  ["midlight", "Midlight"],
+  ["farmer", "Farmer"],
 ];
 
 const matches = (l, f) => {
-  const n = l.name.toLowerCase();
+  const n = (l.name || "").toLowerCase();
+
   if (l.locked || l.value < (f.min_value || 0)) return false;
   if (f.blacklist.some((x) => x.toLowerCase() === n)) return false;
-  return !f.whitelist.length || f.whitelist.some((x) => x.toLowerCase() === n);
+
+  return (
+    !f.whitelist.length ||
+    f.whitelist.some((x) => x.toLowerCase() === n)
+  );
 };
 
 export default function LiveLogs() {
@@ -47,29 +53,39 @@ export default function LiveLogs() {
     seen.current = new Set();
 
     const load = async () => {
-      const r = await api.get("/logs", {
-        params: {
-          limit: 60,
-          division: division || undefined,
-        },
-      });
+      try {
+        const r = await api.get("/logs", {
+          params: {
+            limit: 60,
+            division: division || undefined,
+          },
+        });
 
-      const first = seen.current.size === 0;
-      const newLogs = r.data.filter((l) => !seen.current.has(l.id));
+        const first = seen.current.size === 0;
+        const newLogs = r.data.filter((l) => !seen.current.has(l.id));
 
-      r.data.forEach((l) => seen.current.add(l.id));
+        r.data.forEach((l) => seen.current.add(l.id));
 
-      setFresh(first ? new Set() : new Set(newLogs.map((l) => l.id)));
-      setLogs(r.data);
+        setFresh(
+          first ? new Set() : new Set(newLogs.map((l) => l.id))
+        );
 
-      if (!first && auto.current) {
-        const best = newLogs
-          .filter((l) => matches(l, filters.current))
-          .sort((a, b) => b.value - a.value)[0];
+        setLogs(r.data);
 
-        if (best) {
-          window.location.href = robloxJoinUrl(best.place_id, best.job_id);
+        if (!first && auto.current) {
+          const best = newLogs
+            .filter((l) => matches(l, filters.current))
+            .sort((a, b) => b.value - a.value)[0];
+
+          if (best) {
+            window.location.href = robloxJoinUrl(
+              best.place_id,
+              best.job_id
+            );
+          }
         }
+      } catch (error) {
+        console.error("Erreur chargement des logs :", error);
       }
     };
 
@@ -92,11 +108,15 @@ export default function LiveLogs() {
         </h1>
 
         <p className="mt-2 text-zinc-400">
-          Brainrots found by our bots and the owner self bot, in real time. Join unlocks with an active slot.
+          Brainrots found by our bots and the owner self bot, in real time.
+          Join unlocks with an active slot.
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2" data-testid="division-filter">
+      <div
+        className="flex flex-wrap items-center gap-2"
+        data-testid="division-filter"
+      >
         {DIVISIONS.map(([key, label]) => (
           <button
             key={key}
@@ -116,7 +136,11 @@ export default function LiveLogs() {
           className="glass ml-auto flex items-center gap-3 rounded-full px-4 py-2 text-sm"
           data-testid="web-autojoin"
         >
-          <Zap className={`h-4 w-4 ${autoJoin ? "text-[#C0C0C0]" : "text-zinc-500"}`} />
+          <Zap
+            className={`h-4 w-4 ${
+              autoJoin ? "text-[#C0C0C0]" : "text-zinc-500"
+            }`}
+          />
           Auto Join (browser)
 
           <Switch
@@ -128,7 +152,10 @@ export default function LiveLogs() {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-12">
-        <div className="space-y-3 lg:col-span-8" data-testid="live-log-list">
+        <div
+          className="space-y-3 lg:col-span-8"
+          data-testid="live-log-list"
+        >
           {logs.length === 0 && (
             <div
               className="glass rounded-2xl p-10 text-center text-zinc-500"
@@ -139,7 +166,11 @@ export default function LiveLogs() {
           )}
 
           {logs.map((l) => (
-            <LogRow key={l.id} log={l} fresh={fresh.has(l.id)} />
+            <LogRow
+              key={l.id}
+              log={l}
+              fresh={fresh.has(l.id)}
+            />
           ))}
         </div>
 
