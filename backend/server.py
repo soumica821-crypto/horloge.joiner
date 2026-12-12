@@ -1941,6 +1941,8 @@ async def startup():
     await db.users.create_index("id", unique=True)
 async def startup():
     global discord_log_worker_task, expiration_worker_task
+
+
 async def migrate_old_divisions():
     mapping = {
         "king": "promax",
@@ -1952,62 +1954,57 @@ async def migrate_old_divisions():
     settings = await db.settings.find_one({"_id": "global"})
 
     if settings:
-        old_brainrots = settings.get("division_brainrots", {})
+        old = settings.get("division_brainrots", {})
 
-        new_brainrots = {
-            "promax": old_brainrots.get("promax", []) + old_brainrots.get("king", []),
-            "midlight": old_brainrots.get("midlight", []) + old_brainrots.get("slave", []),
-            "farmer": old_brainrots.get("farmer", []) + old_brainrots.get("russian", [])
+        merged = {
+            "promax": old.get("promax", []) + old.get("king", []),
+            "midlight": old.get("midlight", []) + old.get("slave", []),
+            "farmer": old.get("farmer", []) + old.get("russian", [])
         }
 
-        for division in new_brainrots:
-            new_brainrots[division] = list(dict.fromkeys(new_brainrots[division]))
+        merged = {
+            key: list(dict.fromkeys(values))
+            for key, values in merged.items()
+        }
 
-        frozen = [
+        frozen = list(dict.fromkeys(
             mapping.get(x, x)
             for x in settings.get("frozen_divisions", [])
-        ]
+        ))
 
         await db.settings.update_one(
             {"_id": "global"},
             {
                 "$set": {
-                    "division_brainrots": new_brainrots,
-                    "frozen_divisions": list(dict.fromkeys(frozen))
-                },
-                "$unset": {
-                    "division_brainrots.king": "",
-                    "division_brainrots.slave": "",
-                    "division_brainrots.russian": ""
+                    "division_brainrots": merged,
+                    "frozen_divisions": frozen
                 }
             }
         )
 
-    # Migration des divisions dans les collections
+    # Migration des divisions dans MongoDB
     collections = [
-        (db.slots, ["division"]),
-        (db.market, ["division"]),
-        (db.transactions, ["division"]),
-        (db.logs, ["division"])
+        db.slots,
+        db.market,
+        db.transactions,
+        db.logs
     ]
 
-    for collection, fields in collections:
+    for collection in collections:
         async for document in collection.find({}):
             updates = {}
 
-            for field in fields:
-                value = document.get(field)
+            value = document.get("division")
 
-                if value in mapping:
-                    updates[field] = mapping[value]
+            if value in mapping:
+                updates["division"] = mapping[value]
 
-            for field in ["allowed_divisions", "divisions"]:
+            for field in ("allowed_divisions", "divisions"):
                 values = document.get(field)
 
                 if isinstance(values, list):
                     converted = list(dict.fromkeys(
-                        mapping.get(value, value)
-                        for value in values
+                        mapping.get(v, v) for v in values
                     ))
 
                     if converted != values:
@@ -2019,12 +2016,14 @@ async def migrate_old_divisions():
                     {"$set": updates}
                 )
 
-    logger.info("Division migration completed: Promax / Midlight / Farmer")
+    logger.info("Division migration completed")
 
 
+@app.on_event("startup")
+async def startup():
+    global discord_log_worker_task, expiration_worker_task
 
-
-
+    await migrate_old_divisions()
 
     await db.users.create_index("id", unique=True)
     await db.users.create_index("discord_id", unique=True)
@@ -2040,6 +2039,7 @@ async def migrate_old_divisions():
 
     discord_log_worker_task = asyncio.create_task(discord_log_worker())
     expiration_worker_task = asyncio.create_task(expiration_worker())
+
     
 app.include_router(api)
 
