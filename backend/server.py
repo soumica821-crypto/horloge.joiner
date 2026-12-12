@@ -1007,17 +1007,39 @@ def log_view(log, divisions):
 
     return d
 
+
 @api.get("/logs")
 async def get_logs(limit: int = 60, tier: Optional[str] = None, user=Depends(current_user)):
-    q = {"tier": tier} if tier else {}
-    logs = await db.logs.find(q, {"_id": 0}).sort("created_at", -1).to_list(min(limit, 200))
+    settings = await get_settings()
+    cleared_at = settings.get("live_logs_cleared_at")
+
+    q = {}
+    if tier:
+        q["tier"] = tier
+    if cleared_at:
+        q["created_at"] = {"$gt": cleared_at}
+
+    logs = await db.logs.find(
+        q, {"_id": 0}
+    ).sort("created_at", -1).to_list(min(limit, 200))
+
     divisions = allowed_divisions(await user_access(user))
-    return [ log_view(x, divisions) for x in logs]
+    return [log_view(x, divisions) for x in logs]
+
 
 @api.get("/logs/recent")
 async def recent_logs():
-    logs = await db.logs.find({}, {"_id": 0, "job_id": 0}).sort("created_at", -1).to_list(8)
+    settings = await get_settings()
+    cleared_at = settings.get("live_logs_cleared_at")
+
+    q = {"created_at": {"$gt": cleared_at}} if cleared_at else {}
+
+    logs = await db.logs.find(
+        q, {"_id": 0, "job_id": 0}
+    ).sort("created_at", -1).to_list(8)
+
     return [clean(x) for x in logs]
+
 
 @api.get("/stats")
 async def stats(user=Depends(current_user)):
@@ -1543,6 +1565,22 @@ class SettingsIn(BaseModel):
 
 
 
+
+@api.post("/admin/logs/clear")
+async def clear_live_logs(user=Depends(admin_user)):
+    cleared_at = now()
+
+    await db.settings.update_one(
+        {"_id": "global"},
+        {"$set": {"live_logs_cleared_at": cleared_at}},
+        upsert=True
+    )
+
+    return {
+        "ok": True,
+        "message": "Live Logs cleared for everyone",
+        "cleared_at": cleared_at.isoformat()
+    }
 
 
 
