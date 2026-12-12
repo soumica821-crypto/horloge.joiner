@@ -1108,7 +1108,7 @@ async def get_logs(
     q = {}
 
     if division in DIVISIONS:
-        q["allowed_divisions"] = division
+        q["allowed_divisions"] = {"$in": [division]}
 
     # Old frontend compatibility.
     if tier:
