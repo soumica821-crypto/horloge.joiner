@@ -109,12 +109,25 @@ DISCORD_API = "https://discord.com/api/v10"
 PLACE_ID = 109983668079237
 
 DIVISIONS = {
-    "king": {"name": "King", "capacity": 6, "price": 3.0, "tiers": ["og", "peak", "high", "mid", "low"],
-             "desc": "Access to every log: OG, Peak, High and Mid."},
-    "slave": {"name": "Slave", "capacity": 10, "price": 1.20, "tiers": ["high", "mid", "low"],
-              "desc": "Access to High and Mid logs."},
-    "russian": {"name": "Russian", "capacity": 12, "price": 0.25, "tiers": ["mid", "low"],
-                "desc": "Access to Mid logs."},
+    "king": {
+        "name": "King",
+        "capacity": 6,
+        "price": 3.0,
+        "desc": "Access to King Brainrot logs."
+    },
+    "slave": {
+        "name": "Slave",
+        "capacity": 10,
+        "price": 1.20,
+        "desc": "Access to Slave Brainrot logs."
+    },
+    "russian": {
+        "name": "Russian",
+        "capacity": 12,
+        "price": 0.25,
+        "desc": "Access to Russian Brainrot logs."
+    },
+}
 }
 MAX_HOURS = 24
 MAX_RENT_PRICE = 5.25
@@ -1536,6 +1549,14 @@ async def bot_lua(token: str):
 class ScriptAuth(BaseModel):
     key: str
     hwid: str
+
+class Report(ScriptAuth):
+    job_id: str
+    place_id: int = PLACE_ID
+    players: int = 0
+    brainrots: List[Found] = []
+    selfbot: bool = False
+
 
 async def script_user(body: ScriptAuth):
     user = await db.users.find_one({"key": body.key}, {"_id": 0})
