@@ -1029,7 +1029,7 @@ class Ingest(BaseModel):
     job_id: str
     place_id: int = PLACE_ID
     players: int = 0
-    brainrots: List[Found] = []
+    brainrots: List[Found] = Field(default_factory=list)
 
 @api.post("/logs/ingest")
 async def ingest(body: Ingest, x_bot_token: Optional[str] = Header(None)):
