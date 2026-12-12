@@ -1,28 +1,43 @@
+
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { Card, saveSettings } from "@/components/admin/shared";
 
 const DIVISIONS = [
-  { id: "king", label: "King" },
-  { id: "slave", label: "Slave" },
-  { id: "russian", label: "Russian" },
+  { id: "promax", label: "Promax" },
+  { id: "midlight", label: "Midlight" },
+  { id: "farmer", label: "Farmer" },
 ];
 
 const createEmptySelection = () => ({
-  king: [],
-  slave: [],
-  russian: [],
+  promax: [],
+  midlight: [],
+  farmer: [],
 });
 
 const normalizeSelection = (saved = {}) => {
   const result = createEmptySelection();
 
+  const mapping = {
+    king: "promax",
+    slave: "midlight",
+    russian: "farmer",
+  };
+
+  for (const [oldId, newId] of Object.entries(mapping)) {
+    if (Array.isArray(saved[oldId])) {
+      result[newId].push(...saved[oldId]);
+    }
+  }
+
   for (const division of DIVISIONS) {
     const names = saved?.[division.id];
 
     if (Array.isArray(names)) {
-      result[division.id] = [...new Set(names)];
+      result[division.id].push(...names);
     }
+
+    result[division.id] = [...new Set(result[division.id])];
   }
 
   return result;
@@ -30,10 +45,12 @@ const normalizeSelection = (saved = {}) => {
 
 export default function BrainrotSelectionPanel({ o, reload }) {
   const [brainrots, setBrainrots] = useState([]);
+
   const [selected, setSelected] = useState(() =>
     normalizeSelection(o.settings?.division_brainrots)
   );
-  const [division, setDivision] = useState("king");
+
+  const [division, setDivision] = useState("promax");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -155,7 +172,7 @@ export default function BrainrotSelectionPanel({ o, reload }) {
                   type="checkbox"
                   checked={checked}
                   onChange={() => toggle(brainrot.name)}
-                  className="h-5 w-5 accent-[#FF2A85]"
+                  className="h-5 w-5 accent-[#FFD700]"
                 />
               </label>
             );
