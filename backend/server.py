@@ -108,27 +108,7 @@ MOCK_LOGIN = os.environ["MOCK_LOGIN"].lower() == "true"
 DISCORD_API = "https://discord.com/api/v10"
 PLACE_ID = 109983668079237
 
-DIVISIONS = {
-    "king": {
-        "name": "King",
-        "capacity": 6,
-        "price": 3.0,
-        "desc": "Access to King Brainrot logs."
-    },
-    "slave": {
-        "name": "Slave",
-        "capacity": 10,
-        "price": 1.20,
-        "desc": "Access to Slave Brainrot logs."
-    },
-    "russian": {
-        "name": "Russian",
-        "capacity": 12,
-        "price": 0.25,
-        "desc": "Access to Russian Brainrot logs."
-    },
-}
-}
+
 MAX_HOURS = 24
 MAX_RENT_PRICE = 5.25
 
