@@ -1105,6 +1105,8 @@ async def get_logs(
 
 
 
+
+
 @api.get("/stats")
 async def stats(user=Depends(current_user)):
     since = now() - timedelta(hours=24)
@@ -1119,16 +1121,16 @@ async def stats(user=Depends(current_user)):
     hourly = [0] * 24
 
     counts = {
-    "promax": 0,
-    "midlight": 0,
-    "farmer": 0
-}
+        "promax": 0,
+        "midlight": 0,
+        "farmer": 0
+    }
 
-recent = {
-    "promax": [],
-    "midlight": [],
-    "farmer": []
-}
+    recent = {
+        "promax": [],
+        "midlight": [],
+        "farmer": []
+    }
 
     for x in logs:
         idx = 23 - min(
@@ -1166,6 +1168,7 @@ recent = {
         "recent": recent,
         "total": len(logs)
     }
+
 
 
 @api.get("/leaderboard")
@@ -1943,6 +1946,7 @@ async def startup():
     global discord_log_worker_task, expiration_worker_task
 
 
+
 async def migrate_old_divisions():
     mapping = {
         "king": "promax",
@@ -1954,12 +1958,15 @@ async def migrate_old_divisions():
     settings = await db.settings.find_one({"_id": "global"})
 
     if settings:
-        old = settings.get("division_brainrots", {})
+        old = settings.get("division_brainrots") or {}
+
+        def get_names(value):
+            return value if isinstance(value, list) else []
 
         merged = {
-            "promax": old.get("promax", []) + old.get("king", []),
-            "midlight": old.get("midlight", []) + old.get("slave", []),
-            "farmer": old.get("farmer", []) + old.get("russian", [])
+            "promax": get_names(old.get("promax")) + get_names(old.get("king")),
+            "midlight": get_names(old.get("midlight")) + get_names(old.get("slave")),
+            "farmer": get_names(old.get("farmer")) + get_names(old.get("russian"))
         }
 
         merged = {
@@ -1967,9 +1974,10 @@ async def migrate_old_divisions():
             for key, values in merged.items()
         }
 
+        frozen_old = settings.get("frozen_divisions") or []
+
         frozen = list(dict.fromkeys(
-            mapping.get(x, x)
-            for x in settings.get("frozen_divisions", [])
+            mapping.get(x, x) for x in frozen_old
         ))
 
         await db.settings.update_one(
@@ -2017,6 +2025,37 @@ async def migrate_old_divisions():
                 )
 
     logger.info("Division migration completed")
+
+
+@app.on_event("startup")
+async def startup():
+    global discord_log_worker_task, expiration_worker_task
+
+    await migrate_old_divisions()
+
+    await db.users.create_index("id", unique=True)
+    await db.users.create_index("discord_id", unique=True)
+    await db.logs.create_index("created_at")
+    await db.slots.create_index("expires_at")
+    await db.giftcards.create_index("code", unique=True)
+    await db.oauth_states.create_index(
+        "expires_at",
+        expireAfterSeconds=0
+    )
+
+    try:
+        await register_check_balance_command()
+    except Exception:
+        logger.exception(
+            "Erreur lors de l'enregistrement de /check_balance"
+        )
+
+    discord_log_worker_task = asyncio.create_task(discord_log_worker())
+    expiration_worker_task = asyncio.create_task(expiration_worker())
+
+
+app.include_router(api)
+
 
 
 @app.on_event("startup")
