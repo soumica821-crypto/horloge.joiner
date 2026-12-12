@@ -41,30 +41,49 @@ def is_owner(u):
     return u.get("discord_id") == OWNER_DISCORD_ID
 BOT_TOKEN = os.environ["BOT_API_TOKEN"]
 
+
 # Discord Logs Bot
 DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
 DISCORD_PUBLIC_KEY = os.environ.get("DISCORD_PUBLIC_KEY", "").strip()
 DISCORD_LOGS_CLIENT_ID = os.environ.get("DISCORD_LOGS_CLIENT_ID", "").strip()
+
 DISCORD_LOG_CHANNELS = {
-    "og": os.environ.get("DISCORD_OG_CHANNEL", ""),
-    "peak": os.environ.get("DISCORD_PEAK_CHANNEL", ""),
-    "high": os.environ.get("DISCORD_HIGH_CHANNEL", ""),
-    "mid": os.environ.get("DISCORD_MID_CHANNEL", ""),
-    "low": os.environ.get("DISCORD_LOW_CHANNEL", ""),
+    "king": os.environ.get("DISCORD_KING_CHANNEL", "").strip(),
+    "slave": os.environ.get("DISCORD_SLAVE_CHANNEL", "").strip(),
+    "russian": os.environ.get("DISCORD_RUSSIAN_CHANNEL", "").strip(),
 }
 
 DISCORD_CHANGELOG_CHANNEL_ID = os.environ.get(
     "DISCORD_CHANGELOG_CHANNEL_ID", ""
 ).strip()
 
-
 DISCORD_COLORS = {
-    "og": 0xFFD700,
-    "peak": 0x9B59B6,
-    "high": 0x3498DB,
-    "mid": 0x2ECC71,
-    "low": 0x95A5A6,
+    "king": 0xFFD700,
+    "slave": 0x3498DB,
+    "russian": 0x2ECC71,
 }
+
+DIVISIONS = {
+    "king": {
+        "name": "King",
+        "capacity": 6,
+        "price": 3.0,
+        "desc": "Access to King Brainrot logs."
+    },
+    "slave": {
+        "name": "Slave",
+        "capacity": 10,
+        "price": 1.20,
+        "desc": "Access to Slave Brainrot logs."
+    },
+    "russian": {
+        "name": "Russian",
+        "capacity": 12,
+        "price": 0.25,
+        "desc": "Access to Russian Brainrot logs."
+    },
+}
+
 
 
 
@@ -100,6 +119,7 @@ DIVISIONS = {
 MAX_HOURS = 24
 MAX_RENT_PRICE = 5.25
 
+
 DEFAULT_SETTINGS = {
     "system_frozen": False,
     "frozen_divisions": [],
@@ -108,12 +128,13 @@ DEFAULT_SETTINGS = {
     "discord_invite": "",
     "owner_selfbot": False,
     "min_log_value": 0,
-    "division_brainrot_tiers": {
-        "king": {"og": [], "peak": [], "high": [], "mid": [], "low": []},
-        "slave": {"og": [], "peak": [], "high": [], "mid": [], "low": []},
-        "russian": {"og": [], "peak": [], "high": [], "mid": [], "low": []}
+    "division_brainrots": {
+        "king": [],
+        "slave": [],
+        "russian": []
     }
 }
+
 
 
 
@@ -467,39 +488,63 @@ async def set_filters(body: Filters, user=Depends(current_user)):
     await db.users.update_one({"id": user["id"]}, {"$set": {"filters": body.model_dump()}})
     return body.model_dump()
 
-# ---------------- Logs ----------------
+
 async def send_discord_log(log):
     if not DISCORD_BOT_TOKEN:
         logger.warning("Discord bot token is not configured")
         return
 
-    tier = log.get("tier", "").lower()
-    channel_id = DISCORD_LOG_CHANNELS.get(tier)
-
-    if not channel_id:
-        logger.warning("Discord channel missing for tier: %s", tier)
-        return
+    divisions = log.get("allowed_divisions", [])
 
     mutation = log.get("mutation", "Normal")
     multiplier = MUTATIONS.get(mutation, 1.0)
 
-    embed = {
-        "title": log.get("name", "Unknown Brainrot"),
-        "color": DISCORD_COLORS.get(tier, 0x5865F2),
-        "fields": [
-            {"name": "Rarity", "value": log.get("rarity", "Unknown"), "inline": True},
-            {"name": "Mutation", "value": f"{mutation} (×{multiplier:g})", "inline": True},
-            {"name": "Income", "value": log.get("value_text", "Unknown"), "inline": True},
-            {"name": "Tier", "value": tier.upper(), "inline": True}
-        ],
-        "footer": {"text": "Horloge Joiner • Brainrot Logs"},
-        "timestamp": log["created_at"].isoformat()
-    }
+    for division in divisions:
+        channel_id = DISCORD_LOG_CHANNELS.get(division)
 
-    if log.get("image"):
-        embed["thumbnail"] = {"url": log["image"]}
+        if not channel_id:
+            logger.warning(
+                "Discord channel missing for division: %s",
+                division
+            )
+            continue
 
-    await discord_log_queue.put((channel_id, embed))
+        embed = {
+            "title": log.get("name", "Unknown Brainrot"),
+            "color": DISCORD_COLORS.get(division, 0x5865F2),
+            "fields": [
+                {
+                    "name": "Rarity",
+                    "value": log.get("rarity", "Unknown"),
+                    "inline": True
+                },
+                {
+                    "name": "Mutation",
+                    "value": f"{mutation} (×{multiplier:g})",
+                    "inline": True
+                },
+                {
+                    "name": "Income",
+                    "value": log.get("value_text", "Unknown"),
+                    "inline": True
+                },
+                {
+                    "name": "Division",
+                    "value": DIVISIONS[division]["name"],
+                    "inline": True
+                }
+            ],
+            "footer": {
+                "text": "Horloge Joiner • Brainrot Logs"
+            },
+            "timestamp": log["created_at"].isoformat()
+        }
+
+        if log.get("image"):
+            embed["thumbnail"] = {"url": log["image"]}
+
+        await discord_log_queue.put((channel_id, embed))
+
 
 
 
@@ -888,78 +933,96 @@ async def discord_log_worker():
 
 
 
-async def insert_log(name, mutation, job_id, place_id, players, generation="", source="bot"):
+
+async def insert_log(
+    name,
+    mutation,
+    job_id,
+    place_id,
+    players,
+    generation="",
+    source="bot"
+):
     clean_name = (name or "").strip()
     b = BY_NAME.get(clean_name.lower())
     brainrot_name = b["name"] if b else clean_name
 
+    if not brainrot_name:
+        return None
+
     mutation = mutation if mutation in MUTATIONS else "Normal"
+
     base = b["income"] if b else 0
-    gen_value = parse_income(generation) if "/s" in (generation or "") else None
+    gen_value = (
+        parse_income(generation)
+        if "/s" in (generation or "")
+        else None
+    )
+
     value = gen_value if gen_value is not None else base * MUTATIONS[mutation]
     rarity = b["rarity"] if b else "Unknown"
 
     s = await get_settings()
 
-    if clean_name.lower() in {
-        str(x).strip().lower() for x in s.get("global_blacklist", [])
-    }:
+    blacklist = {
+        str(x).strip().lower()
+        for x in s.get("global_blacklist", [])
+    }
+
+    if brainrot_name.lower() in blacklist:
         return None
 
-    selected = s.get("division_brainrot_tiers", {})
-    tiers_allowed = {}
+    selected = s.get("division_brainrots", {})
+    allowed = []
 
     for division in DIVISIONS:
-        division_selection = selected.get(division, {})
+        names = {
+            str(x).strip().lower()
+            for x in selected.get(division, [])
+        }
 
-        for tier in ("og", "peak", "high", "mid", "low"):
-            names = {
-                str(x).strip().lower()
-                for x in division_selection.get(tier, [])
-            }
+        if brainrot_name.lower() in names:
+            allowed.append(division)
 
-            if brainrot_name.lower() in names:
-                tiers_allowed.setdefault(tier, []).append(division)
-
-    if not tiers_allowed:
+    if not allowed:
         return None
 
-    inserted = []
-
-    for tier, divisions in tiers_allowed.items():
-        dup = {
-            "job_id": job_id,
-            "name": brainrot_name,
-            "mutation": mutation,
-            "tier": tier,
-            "created_at": {"$gte": now() - timedelta(minutes=10)}
+    # One database log per Brainrot / server / mutation.
+    duplicate = await db.logs.find_one({
+        "job_id": job_id,
+        "name": brainrot_name,
+        "mutation": mutation,
+        "created_at": {
+            "$gte": now() - timedelta(minutes=10)
         }
+    })
 
-        if await db.logs.find_one(dup, {"_id": 1}):
-            continue
+    if duplicate:
+        return None
 
-        doc = {
-            "id": str(uuid.uuid4()),
-            "name": brainrot_name,
-            "rarity": rarity,
-            "image": b["image"] if b else None,
-            "mutation": mutation,
-            "value": value,
-            "value_text": fmt_value(value),
-            "allowed_divisions": divisions,
-            "tier": tier,
-            "job_id": job_id,
-            "place_id": place_id or PLACE_ID,
-            "players": players,
-            "source": source,
-            "created_at": now()
-        }
+    doc = {
+        "id": str(uuid.uuid4()),
+        "name": brainrot_name,
+        "rarity": rarity,
+        "image": b["image"] if b else None,
+        "mutation": mutation,
+        "value": value,
+        "value_text": fmt_value(value),
+        "allowed_divisions": allowed,
+        "divisions": allowed,
+        "division": allowed[0],
+        "job_id": job_id,
+        "place_id": place_id or PLACE_ID,
+        "players": players,
+        "source": source,
+        "created_at": now()
+    }
 
-        await db.logs.insert_one(doc)
-        await send_discord_log(doc)
-        inserted.append(doc)
+    await db.logs.insert_one(doc)
+    await send_discord_log(doc)
 
-    return inserted if inserted else None
+    return [doc]
+
 
     
     
@@ -987,19 +1050,30 @@ async def ingest(body: Ingest, x_bot_token: Optional[str] = Header(None)):
                                       "scanned": len(body.brainrots), "logged": n, "source": "bot", "created_at": now()})
     return {"inserted": n}
 
+
 def log_view(log, divisions):
     d = clean(log)
 
     allowed = log.get("allowed_divisions")
 
-    # Compatibilité avec les anciens logs
     if allowed is None:
+        # Compatibility with old logs.
+        legacy_access = {
+            "king": {"og", "peak", "high", "mid", "low"},
+            "slave": {"high", "mid", "low"},
+            "russian": {"mid", "low"}
+        }
+
+        old_tier = log.get("tier")
         allowed = [
             division
-            for division, config in DIVISIONS.items()
-            if log.get("tier") in config.get("tiers", [])
+            for division, old_tiers in legacy_access.items()
+            if old_tier in old_tiers
         ]
 
+    d["allowed_divisions"] = allowed
+    d["divisions"] = allowed
+    d["division"] = allowed[0] if allowed else None
     d["locked"] = not bool(set(allowed) & set(divisions))
 
     if d["locked"]:
@@ -1009,53 +1083,102 @@ def log_view(log, divisions):
 
 
 @api.get("/logs")
-async def get_logs(limit: int = 60, tier: Optional[str] = None, user=Depends(current_user)):
+async def get_logs(
+    limit: int = 60,
+    division: Optional[str] = None,
+    tier: Optional[str] = None,
+    user=Depends(current_user)
+):
     settings = await get_settings()
     cleared_at = settings.get("live_logs_cleared_at")
 
     q = {}
+
+    if division in DIVISIONS:
+        q["allowed_divisions"] = division
+
+    # Old frontend compatibility.
     if tier:
         q["tier"] = tier
+
     if cleared_at:
         q["created_at"] = {"$gt": cleared_at}
 
     logs = await db.logs.find(
         q, {"_id": 0}
-    ).sort("created_at", -1).to_list(min(limit, 200))
+    ).sort(
+        "created_at", -1
+    ).to_list(min(limit, 200))
 
     divisions = allowed_divisions(await user_access(user))
+
     return [log_view(x, divisions) for x in logs]
 
 
-@api.get("/logs/recent")
-async def recent_logs():
-    settings = await get_settings()
-    cleared_at = settings.get("live_logs_cleared_at")
-
-    q = {"created_at": {"$gt": cleared_at}} if cleared_at else {}
-
-    logs = await db.logs.find(
-        q, {"_id": 0, "job_id": 0}
-    ).sort("created_at", -1).to_list(8)
-
-    return [clean(x) for x in logs]
 
 
 @api.get("/stats")
 async def stats(user=Depends(current_user)):
     since = now() - timedelta(hours=24)
-    logs = await db.logs.find({"created_at": {"$gte": since}}, {"_id": 0, "job_id": 0}).sort("created_at", -1).to_list(5000)
+
+    logs = await db.logs.find(
+        {"created_at": {"$gte": since}},
+        {"_id": 0, "job_id": 0}
+    ).sort(
+        "created_at", -1
+    ).to_list(5000)
+
     hourly = [0] * 24
-    counts = {"og": 0, "peak": 0, "high": 0, "mid": 0}
-    recent = {"og": [], "peak": [], "high": []}
+
+    counts = {
+        "king": 0,
+        "slave": 0,
+        "russian": 0
+    }
+
+    recent = {
+        "king": [],
+        "slave": [],
+        "russian": []
+    }
+
     for x in logs:
-        idx = 23 - min(23, int((now() - x["created_at"]).total_seconds() // 3600))
+        idx = 23 - min(
+            23,
+            int((now() - x["created_at"]).total_seconds() // 3600)
+        )
+
         hourly[idx] += 1
-        counts[x["tier"]] = counts.get(x["tier"], 0) + 1
-        if x["tier"] in recent and len(recent[x["tier"]]) < 8:
-            recent[x["tier"]].append(clean(x))
-    chart = [{"label": "Now" if i == 23 else f"-{23 - i}h", "count": c} for i, c in enumerate(hourly)]
-    return {"chart": chart, "counts": counts, "recent": recent, "total": len(logs)}
+
+        divisions = x.get(
+            "allowed_divisions",
+            [x.get("division")] if x.get("division") else []
+        )
+
+        for division in divisions:
+            if division not in counts:
+                continue
+
+            counts[division] += 1
+
+            if len(recent[division]) < 8:
+                recent[division].append(clean(x))
+
+    chart = [
+        {
+            "label": "Now" if i == 23 else f"-{23 - i}h",
+            "count": c
+        }
+        for i, c in enumerate(hourly)
+    ]
+
+    return {
+        "chart": chart,
+        "counts": counts,
+        "recent": recent,
+        "total": len(logs)
+    }
+
 
 @api.get("/leaderboard")
 async def leaderboard(user=Depends(current_user)):
@@ -1447,58 +1570,81 @@ async def script_settings(body: ScriptSettings):
 class Poll(ScriptAuth):
     since: Optional[str] = None
 
+
 @api.post("/script/poll")
 async def script_poll(body: Poll):
     user = await script_user(body)
     s = await get_settings()
     access = await user_access(user)
     t = now()
+
     if not access or s["system_frozen"]:
-        return {"logs": [], "auto_join": False, "server_time": t.isoformat()}
+        return {
+            "logs": [],
+            "auto_join": False,
+            "server_time": t.isoformat()
+        }
+
     divisions = allowed_divisions(access)
+
     try:
-        since = datetime.fromisoformat(body.since) if body.since else t - timedelta(seconds=8)
+        since = (
+            datetime.fromisoformat(body.since)
+            if body.since
+            else t - timedelta(seconds=8)
+        )
     except ValueError:
         since = t - timedelta(seconds=8)
+
     since = max(since, t - timedelta(seconds=8))
+
     f = user["filters"]
     bl = {x.lower() for x in f.get("blacklist", [])}
     wl = {x.lower() for x in f.get("whitelist", [])}
-  
-    legacy_tiers = {
-        tier
-        for division in divisions
-        for tier in DIVISIONS[division]["tiers"]
-    }
 
     q = {
         "created_at": {"$gt": since},
-        "$or": [
-            {"allowed_divisions": {"$in": list(divisions)}},
-            {
-                "allowed_divisions": {"$exists": False},
-                "tier": {"$in": list(legacy_tiers)}
-            }
-        ],
+        "allowed_divisions": {"$in": list(divisions)},
         "value": {"$gte": f.get("min_value", 0)}
     }
 
     logs = []
-    
-    
-    for x in await db.logs.find(q, {"_id": 0}).sort("value", -1).to_list(50):
+
+    for x in await db.logs.find(
+        q, {"_id": 0}
+    ).sort(
+        "value", -1
+    ).to_list(50):
+
         n = x["name"].lower()
+
         if n in bl or (wl and n not in wl):
             continue
-        logs.append({k: x.get(k) for k in ("id", "name", "mutation", "value_text", "tier", "job_id", "place_id", "image")})
-    return {"logs": logs, "auto_join": f.get("auto_join", True), "server_time": t.isoformat()}
 
-class Report(ScriptAuth):
-    job_id: str
-    place_id: int = PLACE_ID
-    players: int = 0
-    brainrots: List[Found] = []
-    selfbot: bool = False
+        visible_divisions = [
+            division
+            for division in x.get("allowed_divisions", [])
+            if division in divisions
+        ]
+
+        logs.append({
+            "id": x.get("id"),
+            "name": x.get("name"),
+            "mutation": x.get("mutation"),
+            "value_text": x.get("value_text"),
+            "division": visible_divisions[0] if visible_divisions else None,
+            "divisions": visible_divisions,
+            "job_id": x.get("job_id"),
+            "place_id": x.get("place_id"),
+            "image": x.get("image")
+        })
+
+    return {
+        "logs": logs,
+        "auto_join": f.get("auto_join", True),
+        "server_time": t.isoformat()
+    }
+
 
 @api.post("/script/report")
 async def script_report(body: Report):
@@ -1553,6 +1699,7 @@ async def admin_overview(user=Depends(admin_user)):
         "ingest_url": f"{PUBLIC_API}/logs/ingest",
     }
 
+
 class SettingsIn(BaseModel):
     system_frozen: Optional[bool] = None
     frozen_divisions: Optional[List[str]] = None
@@ -1561,7 +1708,8 @@ class SettingsIn(BaseModel):
     discord_invite: Optional[str] = None
     owner_selfbot: Optional[bool] = None
     min_log_value: Optional[float] = None
-    division_brainrot_tiers: Optional[Dict[str, Dict[str, List[str]]]] = None
+    division_brainrots: Optional[Dict[str, List[str]]] = None
+
 
 
 
@@ -1585,6 +1733,7 @@ async def clear_live_logs(user=Depends(admin_user)):
 
 
 
+
 async def send_discord_changelog(changes):
     if not DISCORD_BOT_TOKEN or not DISCORD_CHANGELOG_CHANNEL_ID:
         return
@@ -1596,34 +1745,28 @@ async def send_discord_changelog(changes):
 
     for change in changes:
         symbol = "+" if change["action"] == "AJOUT" else "-"
-        division = change["division"].capitalize()
-        tier = change["tier"].upper()
+        division = DIVISIONS[change["division"]]["name"]
         name = change["name"]
 
-        lines.append(
-            f"{symbol} {division} / {tier} : {name}"
-        )
+        lines.append(f"{symbol} {division} : {name}")
 
     content = (
         "Horloge Joiner • Configuration Changelog\n\n"
         "```diff\n"
         + "\n".join(lines)
-        + "\n```\n"
-        "@everyone"
+        + "\n```"
     )
 
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.post(
+        async with httpx.AsyncClient(timeout=15) as hc:
+            response = await hc.post(
                 f"{DISCORD_API}/channels/{DISCORD_CHANGELOG_CHANNEL_ID}/messages",
                 headers={
                     "Authorization": f"Bot {DISCORD_BOT_TOKEN}"
                 },
                 json={
                     "content": content,
-                    "allowed_mentions": {
-                        "parse": ["everyone"]
-                    }
+                    "allowed_mentions": {"parse": []}
                 }
             )
 
@@ -1631,6 +1774,8 @@ async def send_discord_changelog(changes):
 
     except Exception:
         logger.exception("Erreur envoi changelog Discord")
+
+
 
 
 
@@ -1649,75 +1794,67 @@ async def update_settings(body: SettingsIn, user=Depends(admin_user)):
 
     changes = []
 
-    if "division_brainrot_tiers" in patch:
-        raw = patch["division_brainrot_tiers"]
+    if "division_brainrots" in patch:
+        raw = patch["division_brainrots"]
         current = await get_settings()
 
-        tiers = ("og", "peak", "high", "mid", "low")
-
-        old_config = current.get("division_brainrot_tiers", {})
+        old_config = current.get("division_brainrots", {})
 
         normalized = {
-            division: {
-                tier: list(
-                    old_config.get(division, {}).get(tier, [])
-                )
-                for tier in tiers
-            }
+            division: list(old_config.get(division, []))
             for division in DIVISIONS
         }
 
-        for division, tier_data in raw.items():
+        for division, names in raw.items():
             if division not in DIVISIONS:
-                raise HTTPException(400, f"Division inconnue : {division}")
+                raise HTTPException(
+                    400,
+                    f"Division inconnue : {division}"
+                )
 
-            if not isinstance(tier_data, dict):
-                raise HTTPException(400, f"Configuration invalide pour : {division}")
+            if not isinstance(names, list):
+                raise HTTPException(
+                    400,
+                    f"Liste invalide pour : {division}"
+                )
 
-            for tier, names in tier_data.items():
-                if tier not in tiers:
-                    raise HTTPException(400, f"Tier inconnu : {tier}")
+            valid_names = []
 
-                if not isinstance(names, list):
-                    raise HTTPException(400, f"Liste invalide pour {division}/{tier}")
+            for name in names:
+                brainrot = BY_NAME.get(str(name).strip().lower())
 
-                valid_names = []
+                if not brainrot:
+                    raise HTTPException(
+                        400,
+                        f"Brainrot inconnu : {name}"
+                    )
 
-                for name in names:
-                    brainrot = BY_NAME.get(str(name).strip().lower())
+                canonical_name = brainrot["name"]
 
-                    if not brainrot:
-                        raise HTTPException(400, f"Brainrot inconnu : {name}")
+                if canonical_name not in valid_names:
+                    valid_names.append(canonical_name)
 
-                    canonical_name = brainrot["name"]
-
-                    if canonical_name not in valid_names:
-                        valid_names.append(canonical_name)
-
-                normalized[division][tier] = valid_names
+            normalized[division] = valid_names
 
         for division in DIVISIONS:
-            for tier in tiers:
-                old_names = set(old_config.get(division, {}).get(tier, []))
-                new_names = set(normalized[division][tier])
+            old_names = set(old_config.get(division, []))
+            new_names = set(normalized[division])
 
-                for name in new_names - old_names:
-                    changes.append({
-                        "action": "AJOUT",
-                        "division": division,
-                        "tier": tier,
-                        "name": name
-                    })
+            for name in new_names - old_names:
+                changes.append({
+                    "action": "AJOUT",
+                    "division": division,
+                    "name": name
+                })
 
-                for name in old_names - new_names:
-                    changes.append({
-                        "action": "SUPPRESSION",
-                        "division": division,
-                        "tier": tier,
-                        "name": name
-                    })
+            for name in old_names - new_names:
+                changes.append({
+                    "action": "SUPPRESSION",
+                    "division": division,
+                    "name": name
+                })
 
-        patch["division_brainrot_tiers"] = normalized
+        patch["division_brainrots"] = normalized
 
     await db.settings.update_one(
         {"_id": "global"},
