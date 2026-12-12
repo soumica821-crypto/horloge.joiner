@@ -9,12 +9,28 @@ import KeyActions from "@/components/home/KeyActions";
 
 export default function AcquireSlot() {
   const { refresh, settings } = useAuth();
+
   const [divs, setDivs] = useState([]);
-  const [sel, setSel] = useState("king");
+  const [sel, setSel] = useState("promax");
   const [hours, setHours] = useState(1);
   const [busy, setBusy] = useState(false);
 
-  const load = () => api.get("/divisions").then((r) => setDivs(r.data));
+  const load = async () => {
+    try {
+      const r = await api.get("/divisions");
+      const divisions = r.data || [];
+
+      setDivs(divisions);
+
+      setSel((current) =>
+        divisions.some((x) => x.id === current)
+          ? current
+          : divisions[0]?.id || "promax"
+      );
+    } catch (e) {
+      toast.error(errMsg(e));
+    }
+  };
 
   useEffect(() => {
     load();
@@ -24,15 +40,20 @@ export default function AcquireSlot() {
   const h = Math.min(24, Math.max(1, Number(hours) || 1));
 
   const buy = async () => {
+    if (!d || d.frozen || d.available <= 0) return;
+
     setBusy(true);
+
     try {
       const r = await api.post("/slots/purchase", {
         division: sel,
         hours: h,
       });
+
       toast.success(`Slot acquired for ${money(r.data.cost)}`);
-      refresh();
-      load();
+
+      await refresh();
+      await load();
     } catch (e) {
       toast.error(errMsg(e));
     } finally {
@@ -45,7 +66,9 @@ export default function AcquireSlot() {
       className="glass rounded-3xl p-6 sm:p-8"
       data-testid="acquire-slot-card"
     >
-      <h2 className="font-display text-2xl font-bold">Acquire Slot</h2>
+      <h2 className="font-display text-2xl font-bold">
+        Acquire Slot
+      </h2>
 
       <p className="mt-2 text-zinc-400">
         Lock in your joiner slot instantly. Max 24h per slot.
@@ -65,7 +88,7 @@ export default function AcquireSlot() {
                 : "border-white/5 bg-black/30 text-zinc-300 hover:border-white/20"
             }`}
           >
-            {x.name} · ${x.price.toFixed(2)}/hr
+            {x.name} · ${Number(x.price).toFixed(2)}/hr
           </button>
         ))}
       </div>
@@ -85,7 +108,7 @@ export default function AcquireSlot() {
       {d && (
         <div
           className={`mt-6 border-y border-white/5 py-4 ${
-            d.available ? "text-emerald-400" : "text-red-400"
+            d.available > 0 ? "text-emerald-400" : "text-red-400"
           }`}
           data-testid="slots-available-text"
         >
@@ -95,6 +118,7 @@ export default function AcquireSlot() {
 
       <div className="mt-6 flex items-center justify-between rounded-xl bg-black/30 px-6 py-5">
         <span className="text-zinc-400">Total</span>
+
         <span
           className="font-display text-2xl font-bold"
           data-testid="purchase-total"
@@ -105,9 +129,9 @@ export default function AcquireSlot() {
 
       <button
         onClick={buy}
-        disabled={busy || !d || d.frozen}
+        disabled={busy || !d || d.frozen || d.available <= 0}
         data-testid="purchase-slot-btn"
-        className="btn-primary mt-6 flex w-full items-center justify-center gap-2 rounded-xl py-4 font-semibold"
+        className="btn-primary mt-6 flex w-full items-center justify-center gap-2 rounded-xl py-4 font-semibold disabled:opacity-50"
       >
         {d?.frozen ? (
           <>
@@ -116,6 +140,8 @@ export default function AcquireSlot() {
           </>
         ) : busy ? (
           "Processing…"
+        ) : d?.available <= 0 ? (
+          "No Slots Available"
         ) : (
           "Purchase Slot"
         )}
