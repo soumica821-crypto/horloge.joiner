@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
 import { api } from "@/lib/api";
-import { DIVISION_META, TIER_META, remaining } from "@/lib/format";
+import { DIVISION_META, remaining } from "@/lib/format";
 import Avatar from "@/components/Avatar";
 
 const SlotCard = ({ occ, color }) => (
@@ -13,7 +13,7 @@ const SlotCard = ({ occ, color }) => (
       occ
         ? {
             borderColor: `${color}55`,
-            boxShadow: `inset 0 0 40px ${color}10`
+            boxShadow: `inset 0 0 40px ${color}10`,
           }
         : {}
     }
@@ -21,7 +21,9 @@ const SlotCard = ({ occ, color }) => (
     {occ ? (
       <div className="flex flex-col items-center gap-2">
         <Avatar src={occ.avatar} name={occ.username} size={48} />
+
         <div className="font-semibold">{occ.username}</div>
+
         <div className="font-mono text-xs text-zinc-400">
           {remaining(occ.expires_at)}
           {occ.rented ? " · rented" : ""}
@@ -38,19 +40,48 @@ const SlotCard = ({ occ, color }) => (
 
 export default function Slots() {
   const [divs, setDivs] = useState([]);
-  const [sel, setSel] = useState("king");
-  const [counts, setCounts] = useState({});
+  const [sel, setSel] = useState("promax");
+  const [counts, setCounts] = useState({
+    promax: 0,
+    midlight: 0,
+    farmer: 0,
+  });
 
   useEffect(() => {
-    const load = () => {
-      api.get("/divisions").then((r) => setDivs(r.data));
-      api.get("/stats").then((r) => setCounts(r.data.counts));
+    let active = true;
+
+    const load = async () => {
+      try {
+        const [divisionsResponse, statsResponse] = await Promise.all([
+          api.get("/divisions"),
+          api.get("/stats"),
+        ]);
+
+        if (!active) return;
+
+        const divisions = divisionsResponse.data || [];
+
+        setDivs(divisions);
+        setCounts(statsResponse.data?.counts || {});
+
+        setSel((current) =>
+          divisions.some((x) => x.id === current)
+            ? current
+            : divisions[0]?.id || "promax"
+        );
+      } catch (e) {
+        console.error("Unable to load slots:", e);
+      }
     };
 
     load();
 
     const t = setInterval(load, 15000);
-    return () => clearInterval(t);
+
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
   }, []);
 
   const d = divs.find((x) => x.id === sel);
@@ -59,7 +90,12 @@ export default function Slots() {
     return <div className="text-zinc-500">Loading…</div>;
   }
 
-  const color = DIVISION_META[d.id].color;
+  const meta = DIVISION_META[d.id] || {
+    color: "#a0a0ab",
+    label: d.name || "Unknown",
+  };
+
+  const color = meta.color;
 
   return (
     <div className="space-y-8">
@@ -85,6 +121,7 @@ export default function Slots() {
           >
             {d.name}
           </div>
+
           <div
             className="mt-1 text-sm"
             style={{ color: `${color}cc` }}
@@ -94,7 +131,7 @@ export default function Slots() {
         </div>
 
         <div className="ml-auto text-lg">
-          ${d.price}/hour per slot
+          ${Number(d.price).toFixed(2)}/hour per slot
         </div>
       </div>
 
@@ -111,6 +148,7 @@ export default function Slots() {
             }`}
           >
             {x.name}
+
             <span className="ml-1 text-xs text-zinc-500">
               {x.used}/{x.capacity}
             </span>
@@ -125,27 +163,28 @@ export default function Slots() {
         {Array.from({ length: d.capacity }).map((_, i) => (
           <SlotCard
             key={i}
-            occ={d.occupants[i]}
+            occ={d.occupants?.[i]}
             color={color}
           />
         ))}
       </div>
 
-      <div className="glass grid grid-cols-2 gap-6 rounded-3xl p-6 sm:grid-cols-4">
-        {Object.entries(TIER_META).map(([k, v]) => (
+      <div className="glass grid grid-cols-1 gap-6 rounded-3xl p-6 sm:grid-cols-3">
+        {Object.entries(DIVISION_META).map(([id, meta]) => (
           <div
-            key={k}
+            key={id}
             className="text-center"
-            data-testid={`slots-tier-count-${k}`}
+            data-testid={`slots-division-count-${id}`}
           >
             <div
               className="font-display text-3xl font-bold"
-              style={{ color: v.color }}
+              style={{ color: meta.color }}
             >
-              {counts[k] || 0}
+              {counts[id] || 0}
             </div>
+
             <div className="label-xs mt-1">
-              {v.label} logs
+              {meta.label} logs
             </div>
           </div>
         ))}
