@@ -48,39 +48,35 @@ DISCORD_PUBLIC_KEY = os.environ.get("DISCORD_PUBLIC_KEY", "").strip()
 DISCORD_LOGS_CLIENT_ID = os.environ.get("DISCORD_LOGS_CLIENT_ID", "").strip()
 
 DISCORD_LOG_CHANNELS = {
-    "king": os.environ.get("DISCORD_KING_CHANNEL", "").strip(),
-    "slave": os.environ.get("DISCORD_SLAVE_CHANNEL", "").strip(),
-    "russian": os.environ.get("DISCORD_RUSSIAN_CHANNEL", "").strip(),
+    "promax": os.environ.get("DISCORD_PROMAX_CHANNEL", "").strip(),
+    "midlight": os.environ.get("DISCORD_MIDLIGHT_CHANNEL", "").strip(),
+    "farmer": os.environ.get("DISCORD_FARMER_CHANNEL", "").strip(),
 }
 
-DISCORD_CHANGELOG_CHANNEL_ID = os.environ.get(
-    "DISCORD_CHANGELOG_CHANNEL_ID", ""
-).strip()
-
 DISCORD_COLORS = {
-    "king": 0xFFD700,
-    "slave": 0x3498DB,
-    "russian": 0x2ECC71,
+    "promax": 0xFFD700,
+    "midlight": 0x3498DB,
+    "farmer": 0x2ECC71,
 }
 
 DIVISIONS = {
-    "king": {
-        "name": "King",
+    "promax": {
+        "name": "Promax",
         "capacity": 6,
         "price": 3.0,
-        "desc": "Access to King Brainrot logs."
+        "desc": "Access to Promax Brainrot logs."
     },
-    "slave": {
-        "name": "Slave",
+    "midlight": {
+        "name": "Midlight",
         "capacity": 10,
         "price": 1.20,
-        "desc": "Access to Slave Brainrot logs."
+        "desc": "Access to Midlight Brainrot logs."
     },
-    "russian": {
-        "name": "Russian",
+    "farmer": {
+        "name": "Farmer",
         "capacity": 12,
         "price": 0.25,
-        "desc": "Access to Russian Brainrot logs."
+        "desc": "Access to Farmer Brainrot logs."
     },
 }
 
@@ -122,9 +118,9 @@ DEFAULT_SETTINGS = {
     "owner_selfbot": False,
     "min_log_value": 0,
     "division_brainrots": {
-        "king": [],
-        "slave": [],
-        "russian": []
+        "promax": [],
+        "midlight": [],
+        "farmer": []
     }
 }
 
@@ -1050,11 +1046,10 @@ def log_view(log, divisions):
     allowed = log.get("allowed_divisions")
 
     if allowed is None:
-        # Compatibility with old logs.
         legacy_access = {
-            "king": {"og", "peak", "high", "mid", "low"},
-            "slave": {"high", "mid", "low"},
-            "russian": {"mid", "low"}
+            "promax": {"og", "peak", "high", "mid", "low"},
+            "midlight": {"high", "mid", "low"},
+            "farmer": {"mid", "low"}
         }
 
         old_tier = log.get("tier")
@@ -1124,16 +1119,16 @@ async def stats(user=Depends(current_user)):
     hourly = [0] * 24
 
     counts = {
-        "king": 0,
-        "slave": 0,
-        "russian": 0
-    }
+    "promax": 0,
+    "midlight": 0,
+    "farmer": 0
+}
 
-    recent = {
-        "king": [],
-        "slave": [],
-        "russian": []
-    }
+recent = {
+    "promax": [],
+    "midlight": [],
+    "farmer": []
+}
 
     for x in logs:
         idx = 23 - min(
@@ -1937,8 +1932,99 @@ async def revoke_slot(sid: str, user=Depends(admin_user)):
     return {"ok": True}
 
 @app.on_event("startup")
+@app.on_event("startup")
 async def startup():
     global discord_log_worker_task, expiration_worker_task
+
+    await migrate_old_divisions()
+
+    await db.users.create_index("id", unique=True)
+async def startup():
+    global discord_log_worker_task, expiration_worker_task
+async def migrate_old_divisions():
+    mapping = {
+        "king": "promax",
+        "slave": "midlight",
+        "russian": "farmer"
+    }
+
+    # Migration des paramètres globaux
+    settings = await db.settings.find_one({"_id": "global"})
+
+    if settings:
+        old_brainrots = settings.get("division_brainrots", {})
+
+        new_brainrots = {
+            "promax": old_brainrots.get("promax", []) + old_brainrots.get("king", []),
+            "midlight": old_brainrots.get("midlight", []) + old_brainrots.get("slave", []),
+            "farmer": old_brainrots.get("farmer", []) + old_brainrots.get("russian", [])
+        }
+
+        for division in new_brainrots:
+            new_brainrots[division] = list(dict.fromkeys(new_brainrots[division]))
+
+        frozen = [
+            mapping.get(x, x)
+            for x in settings.get("frozen_divisions", [])
+        ]
+
+        await db.settings.update_one(
+            {"_id": "global"},
+            {
+                "$set": {
+                    "division_brainrots": new_brainrots,
+                    "frozen_divisions": list(dict.fromkeys(frozen))
+                },
+                "$unset": {
+                    "division_brainrots.king": "",
+                    "division_brainrots.slave": "",
+                    "division_brainrots.russian": ""
+                }
+            }
+        )
+
+    # Migration des divisions dans les collections
+    collections = [
+        (db.slots, ["division"]),
+        (db.market, ["division"]),
+        (db.transactions, ["division"]),
+        (db.logs, ["division"])
+    ]
+
+    for collection, fields in collections:
+        async for document in collection.find({}):
+            updates = {}
+
+            for field in fields:
+                value = document.get(field)
+
+                if value in mapping:
+                    updates[field] = mapping[value]
+
+            for field in ["allowed_divisions", "divisions"]:
+                values = document.get(field)
+
+                if isinstance(values, list):
+                    converted = list(dict.fromkeys(
+                        mapping.get(value, value)
+                        for value in values
+                    ))
+
+                    if converted != values:
+                        updates[field] = converted
+
+            if updates:
+                await collection.update_one(
+                    {"_id": document["_id"]},
+                    {"$set": updates}
+                )
+
+    logger.info("Division migration completed: Promax / Midlight / Farmer")
+
+
+
+
+
 
     await db.users.create_index("id", unique=True)
     await db.users.create_index("discord_id", unique=True)
