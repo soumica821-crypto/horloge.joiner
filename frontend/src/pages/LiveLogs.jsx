@@ -1,12 +1,18 @@
-
 import { useEffect, useRef, useState } from "react";
 import { Zap } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { TIER_META, robloxJoinUrl } from "@/lib/format";
+import { robloxJoinUrl } from "@/lib/format";
 import LogRow from "@/components/LogCard";
 import FiltersPanel from "@/components/FiltersPanel";
+
+const DIVISIONS = [
+  ["", "All"],
+  ["king", "King"],
+  ["slave", "Slave"],
+  ["russian", "Russian"],
+];
 
 const matches = (l, f) => {
   const n = l.name.toLowerCase();
@@ -18,7 +24,8 @@ const matches = (l, f) => {
 export default function LiveLogs() {
   const { user } = useAuth();
   const [logs, setLogs] = useState([]);
-  const [tier, setTier] = useState("");
+  const [division, setDivision] = useState("");
+
   const [autoJoin, setAutoJoin] = useState(
     localStorage.getItem("hj_web_autojoin") === "1"
   );
@@ -41,7 +48,10 @@ export default function LiveLogs() {
 
     const load = async () => {
       const r = await api.get("/logs", {
-        params: { limit: 60, tier: tier || undefined }
+        params: {
+          limit: 60,
+          division: division || undefined,
+        },
       });
 
       const first = seen.current.size === 0;
@@ -67,7 +77,7 @@ export default function LiveLogs() {
 
     const t = setInterval(load, 2000);
     return () => clearInterval(t);
-  }, [tier]);
+  }, [division]);
 
   return (
     <div className="space-y-8">
@@ -86,19 +96,19 @@ export default function LiveLogs() {
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2" data-testid="tier-filter">
-        {[["", "All"], ...Object.entries(TIER_META).map(([k, v]) => [k, v.label])].map(([k, l]) => (
+      <div className="flex flex-wrap items-center gap-2" data-testid="division-filter">
+        {DIVISIONS.map(([key, label]) => (
           <button
-            key={k}
-            onClick={() => setTier(k)}
-            data-testid={`tier-filter-${k || "all"}`}
+            key={key}
+            onClick={() => setDivision(key)}
+            data-testid={`division-filter-${key || "all"}`}
             className={`rounded-full px-4 py-2 text-sm transition-colors ${
-              tier === k
+              division === key
                 ? "bg-white/15 text-white ring-1 ring-white/25"
                 : "btn-ghost text-zinc-300"
             }`}
           >
-            {l}
+            {label}
           </button>
         ))}
 
