@@ -1554,7 +1554,7 @@ class Report(ScriptAuth):
     job_id: str
     place_id: int = PLACE_ID
     players: int = 0
-    brainrots: List[Found] = []
+    brainrots: List[Found] = Field(default_factory=list)
     selfbot: bool = False
 
 
