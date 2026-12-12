@@ -1,29 +1,42 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { toast } from "sonner";
-import { RefreshCw, Timer, Coins, ScrollText, KeyRound } from "lucide-react";
+import {
+  RefreshCw,
+  Timer,
+  Coins,
+  ScrollText,
+  KeyRound,
+} from "lucide-react";
+
 import { api, errMsg } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { DIVISION_META, money, timeAgo } from "@/lib/format";
+
 import CreateListingDialog from "@/components/market/CreateListingDialog";
 import ListingCard from "@/components/market/ListingCard";
 
 const TABS = [
   ["rent", "Renting", Timer],
   ["sell", "Sell / Buy", Coins],
-  ["history", "History", ScrollText]
+  ["history", "History", ScrollText],
 ];
 
 const History = () => {
   const [tx, setTx] = useState([]);
 
   useEffect(() => {
-    api.get("/me/transactions").then((r) => setTx(r.data));
+    api.get("/me/transactions")
+      .then((r) => setTx(r.data || []))
+      .catch((e) => toast.error(errMsg(e)));
   }, []);
 
   if (!tx.length) {
     return (
-      <div className="py-20 text-center text-zinc-500" data-testid="history-empty">
+      <div
+        className="py-20 text-center text-zinc-500"
+        data-testid="history-empty"
+      >
         No transactions yet
       </div>
     );
@@ -32,14 +45,25 @@ const History = () => {
   return (
     <div className="space-y-2" data-testid="history-list">
       {tx.map((t) => (
-        <div key={t.id} className="glass flex items-center justify-between rounded-2xl px-5 py-4">
+        <div
+          key={t.id}
+          className="glass flex items-center justify-between rounded-2xl px-5 py-4"
+        >
           <div>
             <div className="font-semibold">{t.note}</div>
+
             <div className="text-xs text-zinc-500">
               {t.type} · {timeAgo(t.created_at)}
             </div>
           </div>
-          <div className={`font-semibold ${t.amount >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+
+          <div
+            className={`font-semibold ${
+              t.amount >= 0
+                ? "text-emerald-400"
+                : "text-red-400"
+            }`}
+          >
             {t.amount >= 0 ? "+" : ""}
             {money(t.amount)}
           </div>
@@ -51,33 +75,52 @@ const History = () => {
 
 export default function Marketplace() {
   const { user, refresh } = useAuth();
+
   const [tab, setTab] = useState("rent");
   const [division, setDivision] = useState("");
   const [list, setList] = useState([]);
+  const [loading, setLoading] = useState(false);
 
   const hasKey = (user?.access || []).some(
     (a) => !a.rented && !a.infinite
   );
 
-  const load = () => {
+  const load = useCallback(async () => {
     if (tab === "history") return;
 
-    api.get("/market/listings", {
-      params: {
-        type: tab,
-        division: division || undefined
-      }
-    }).then((r) => setList(r.data));
-  };
+    setLoading(true);
 
-  useEffect(load, [tab, division]);
+    try {
+      const r = await api.get("/market/listings", {
+        params: {
+          type: tab,
+          division: division || undefined,
+        },
+      });
+
+      setList(r.data || []);
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [tab, division]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const buy = async (l, hours) => {
     try {
-      const r = await api.post(`/market/listings/${l.id}/buy`, { hours });
+      const r = await api.post(
+        `/market/listings/${l.id}/buy`,
+        { hours }
+      );
+
       toast.success(`Done! Paid ${money(r.data.cost)}`);
-      refresh();
-      load();
+
+      await refresh();
+      await load();
     } catch (e) {
       toast.error(errMsg(e));
     }
@@ -86,8 +129,10 @@ export default function Marketplace() {
   const cancel = async (l) => {
     try {
       await api.delete(`/market/listings/${l.id}`);
+
       toast.success("Listing cancelled");
-      load();
+
+      await load();
     } catch (e) {
       toast.error(errMsg(e));
     }
@@ -100,13 +145,14 @@ export default function Marketplace() {
           <KeyRound className="h-10 w-10 text-[#C0C0C0]" />
           Key Marketplace
         </h1>
+
         <p className="mt-3 text-zinc-400">
           Rent key time from other users, or list your own key for others to rent. Max $5.25/h.
         </p>
       </div>
 
       <div className="mx-auto flex w-fit gap-1 rounded-2xl border border-white/5 bg-white/[0.03] p-1.5">
-        {TABS.map(([k, l, I]) => (
+        {TABS.map(([k, label, I]) => (
           <button
             key={k}
             onClick={() => setTab(k)}
@@ -118,7 +164,7 @@ export default function Marketplace() {
             }`}
           >
             <I className="h-4 w-4" />
-            {l}
+            {label}
           </button>
         ))}
       </div>
@@ -144,17 +190,21 @@ export default function Marketplace() {
             className="ml-auto rounded-xl border border-white/10 bg-black/40 px-4 py-2.5"
           >
             <option value="">All Divisions</option>
-            {Object.entries(DIVISION_META).map(([k, v]) => (
-              <option key={k} value={k}>{v.label}</option>
+
+            {Object.entries(DIVISION_META).map(([id, meta]) => (
+              <option key={id} value={id}>
+                {meta.label}
+              </option>
             ))}
           </select>
 
           <button
             onClick={load}
+            disabled={loading}
             data-testid="market-refresh-btn"
-            className="btn-ghost flex items-center gap-2 rounded-xl px-4 py-2.5"
+            className="btn-ghost flex items-center gap-2 rounded-xl px-4 py-2.5 disabled:opacity-50"
           >
-            <RefreshCw className="h-4 w-4" />
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
         </div>
@@ -162,11 +212,16 @@ export default function Marketplace() {
 
       {tab === "history" ? (
         <History />
+      ) : loading ? (
+        <div className="py-20 text-center text-zinc-500">
+          Loading listings...
+        </div>
       ) : list.length === 0 ? (
         <div className="py-20 text-center" data-testid="market-empty">
           <div className="font-display text-2xl font-bold">
             No active listings
           </div>
+
           <div className="mt-2 text-zinc-500">
             Check back later, or create your own listing!
           </div>
