@@ -9,10 +9,30 @@ import BrainrotImg from "@/components/BrainrotImg";
 const RANK = ["#FFD700", "#C0C0C0", "#CD7F32"];
 
 export default function Leaderboard() {
-  const [d, setD] = useState({ spenders: [], brainrots: [] });
+  const [d, setD] = useState({
+    spenders: [],
+    brainrots: [],
+  });
 
   useEffect(() => {
-    api.get("/leaderboard").then((r) => setD(r.data));
+    let active = true;
+
+    api.get("/leaderboard")
+      .then((r) => {
+        if (active) {
+          setD({
+            spenders: r.data?.spenders || [],
+            brainrots: r.data?.brainrots || [],
+          });
+        }
+      })
+      .catch((e) => {
+        console.error("Unable to load leaderboard:", e);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
@@ -57,6 +77,7 @@ export default function Leaderboard() {
 
                 <span className="flex-1 font-semibold">
                   {u.display_name || u.username}
+
                   {i === 0 && (
                     <Crown className="ml-2 inline h-4 w-4 text-amber-300" />
                   )}
@@ -79,15 +100,28 @@ export default function Leaderboard() {
           </h2>
 
           <div className="mt-4 space-y-2">
+            {d.brainrots.length === 0 && (
+              <div className="py-10 text-center text-zinc-500">
+                Nothing recorded yet
+              </div>
+            )}
+
             {d.brainrots.map((b) => (
               <div
                 key={b.name}
                 className="flex items-center gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-white/5"
               >
-                <BrainrotImg src={b.image} name={b.name} size={40} />
+                <BrainrotImg
+                  src={b.image}
+                  name={b.name}
+                  size={40}
+                />
 
                 <div className="flex-1">
-                  <div className="text-sm font-semibold">{b.name}</div>
+                  <div className="text-sm font-semibold">
+                    {b.name}
+                  </div>
+
                   <div className="text-xs text-zinc-500">
                     best {b.best}
                   </div>
