@@ -651,6 +651,7 @@ COMMON = r'''
 if not game:IsLoaded() then game.Loaded:Wait() end
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -676,6 +677,8 @@ local RED = Color3.fromRGB(231, 76, 60)
 local DEFAULT_SOUND_ID = "rbxassetid://9125402735"
 local CONFIG_FILE = "horloge_config.json"
 local ALARM_DURATION = 6
+local TELEPORT_RETRY_DELAY = 1.0
+local TELEPORT_MAX_RETRIES = 12
 
 local configState = {
     alarmEnabled = true,
@@ -870,9 +873,51 @@ local function playAlarm(force)
     end)
 end
 
-local function launchTarget(placeId, jobId)
+local tpState = {
+    active = false,
+    placeId = nil,
+    jobId = nil,
+    retries = 0,
+    lockUntil = 0,
+    retryScheduled = false,
+    sessionId = 0
+}
+
+local function clearTeleportRetry()
+    tpState.active = false
+    tpState.placeId = nil
+    tpState.jobId = nil
+    tpState.retries = 0
+    tpState.lockUntil = 0
+    tpState.retryScheduled = false
+    tpState.sessionId = tpState.sessionId + 1
+end
+
+local function launchTarget(placeId, jobId, allowRetry)
     local pid = tonumber(placeId) or game.PlaceId
     local jid = tostring(jobId or "")
+    local now = tick()
+
+    if allowRetry then
+        tpState.sessionId = tpState.sessionId + 1
+        tpState.active = true
+        tpState.placeId = pid
+        tpState.jobId = jid
+        tpState.retries = 0
+        tpState.retryScheduled = false
+    else
+        clearTeleportRetry()
+    end
+
+    tpState.lockUntil = now + 3.5
+    local sid = tpState.sessionId
+
+    task.delay(3.5, function()
+        if tpState.sessionId == sid and tick() >= tpState.lockUntil then
+            tpState.lockUntil = 0
+        end
+    end)
+
     if jid ~= "" then
         return pcall(function()
             TeleportService:TeleportToPlaceInstance(pid, jid, LP)
@@ -882,6 +927,60 @@ local function launchTarget(placeId, jobId)
         TeleportService:Teleport(pid, LP)
     end)
 end
+
+local function triggerRetryAttempt(reason)
+    if not tpState.active or not tpState.placeId then
+        return
+    end
+    if tpState.retryScheduled then
+        return
+    end
+    if tpState.retries >= TELEPORT_MAX_RETRIES then
+        clearTeleportRetry()
+        return
+    end
+
+    tpState.retryScheduled = true
+    tpState.retries = tpState.retries + 1
+    local sid = tpState.sessionId
+    local pid = tpState.placeId
+    local jid = tpState.jobId
+
+    task.delay(TELEPORT_RETRY_DELAY, function()
+        if tpState.sessionId ~= sid or not tpState.active then
+            return
+        end
+        tpState.retryScheduled = false
+        tpState.lockUntil = tick() + 3.5
+
+        task.delay(3.5, function()
+            if tpState.sessionId == sid and tick() >= tpState.lockUntil then
+                tpState.lockUntil = 0
+            end
+        end)
+
+        if jid and jid ~= "" then
+            pcall(function()
+                TeleportService:TeleportToPlaceInstance(pid, jid, LP)
+            end)
+        else
+            pcall(function()
+                TeleportService:Teleport(pid, LP)
+            end)
+        end
+    end)
+end
+
+GuiService.ErrorMessageChanged:Connect(function(msg)
+    if not tpState.active or not msg or msg == "" then
+        return
+    end
+    local low = string.lower(tostring(msg))
+    if string.find(low, "full", 1, true) or string.find(low, "teleport", 1, true) then
+        tpState.lockUntil = 0
+        triggerRetryAttempt("ErrorMessageChanged")
+    end
+end)
 
 local function triggerExperience(ui, accentColor)
     if ui and ui.main then
@@ -1240,6 +1339,7 @@ local function buildUI(title, onResetLogs)
 
     local function clearLogsUI()
         stopAlarm()
+        clearTeleportRetry()
         logEntries = {}
         for _, child in ipairs(list:GetChildren()) do
             if child:IsA("Frame") then
@@ -2020,7 +2120,7 @@ local hopTry = 0
 local function hop()
     hopTry = hopTry + 1
     if hopTry % 2 == 1 then
-        launchTarget(game.PlaceId, "")
+        launchTarget(game.PlaceId, "", false)
         return
     end
     local body = httpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId))
@@ -2033,9 +2133,9 @@ local function hop()
         end)
     end
     if #servers > 0 then
-        launchTarget(game.PlaceId, servers[math.random(1, #servers)])
+        launchTarget(game.PlaceId, servers[math.random(1, #servers)], false)
     else
-        launchTarget(game.PlaceId, "")
+        launchTarget(game.PlaceId, "", false)
     end
 end
 '''
@@ -2075,11 +2175,17 @@ local function join(log)
     if tick() < joiningUntil then return end
     joiningUntil = tick() + 8
     ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), WHITE
-    launchTarget(log.place_id, log.job_id)
+    launchTarget(log.place_id, log.job_id, true)
 end
 TeleportService.TeleportInitFailed:Connect(function(_, result)
     joiningUntil = 0
-    ui.status.Text, ui.status.TextColor3 = "Join failed (" .. tostring(result) .. ") - waiting next log", GREY
+    tpState.lockUntil = 0
+    if tpState.active then
+        ui.status.Text, ui.status.TextColor3 = ("Join failed (%s) - retrying #%d..."):format(tostring(result), tpState.retries + 1), GREY
+        triggerRetryAttempt("TeleportInitFailed")
+    else
+        ui.status.Text, ui.status.TextColor3 = "Join failed (" .. tostring(result) .. ") - waiting next log", GREY
+    end
 end)
 
 if auth.self_bot then
