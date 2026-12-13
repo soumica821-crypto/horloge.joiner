@@ -875,8 +875,9 @@ local function playAlarm(force)
 end
 
 -- =========================================================
--- NORMAL PLAYER JOIN FLOW (anti-boucle + stop 267 + next)
+-- NORMAL PLAYER JOIN FLOW (anti-boucle + blacklist 267 + next)
 -- =========================================================
+local badJobIds = {}
 local queueState = {
     items = {},
     current = nil,
@@ -886,6 +887,25 @@ local queueState = {
     onUpdate = nil,
     onFatalError = nil
 }
+
+local function isJobBlacklisted(jobId)
+    local jid = tostring(jobId or "")
+    return jid ~= "" and badJobIds[jid] == true
+end
+
+local function markJobBlacklisted(jobId)
+    local jid = tostring(jobId or "")
+    if jid ~= "" then
+        badJobIds[jid] = true
+    end
+    local filtered = {}
+    for _, item in ipairs(queueState.items) do
+        if tostring(item.jobId or "") ~= jid then
+            table.insert(filtered, item)
+        end
+    end
+    queueState.items = filtered
+end
 
 local function isFatalTeleportError(msg)
     local low = string.lower(tostring(msg or ""))
@@ -918,12 +938,25 @@ end
 local scheduleNextQueueAttempt
 
 local function advanceOrStopAfterFatal(reason)
+    local failedJob = queueState.current and tostring(queueState.current.jobId or "") or ""
+    if failedJob ~= "" then
+        markJobBlacklisted(failedJob)
+    end
+
     queueState.gen = queueState.gen + 1
     queueState.scheduled = false
     queueState.current = nil
     queueState.lockUntil = tick() + 1.0
 
-    local nextItem = (#queueState.items > 0) and table.remove(queueState.items, 1) or nil
+    local nextItem = nil
+    while #queueState.items > 0 do
+        local candidate = table.remove(queueState.items, 1)
+        if not isJobBlacklisted(candidate.jobId) then
+            nextItem = candidate
+            break
+        end
+    end
+
     if nextItem then
         nextItem.attempts = 0
         queueState.current = nextItem
@@ -942,6 +975,9 @@ local function dispatchTeleport(item)
     if not item then return false end
     local pid = tonumber(item.placeId) or game.PlaceId
     local jid = tostring(item.jobId or "")
+    if jid ~= "" and isJobBlacklisted(jid) then
+        return false
+    end
     local now = tick()
 
     if now < queueState.lockUntil then
@@ -973,6 +1009,11 @@ scheduleNextQueueAttempt = function(delaySec)
         notifyQueue()
         return
     end
+    if isJobBlacklisted(target.jobId) then
+        if queueState.current == target then queueState.current = nil end
+        notifyQueue()
+        return
+    end
     queueState.current = target
     queueState.scheduled = true
     local myGen = queueState.gen
@@ -991,6 +1032,12 @@ scheduleNextQueueAttempt = function(delaySec)
                 notifyQueue()
                 return
             end
+        end
+
+        if isJobBlacklisted(active.jobId) then
+            queueState.current = nil
+            notifyQueue()
+            return
         end
 
         if (active.attempts or 0) >= (active.maxAttempts or QUEUE_MAX_ATTEMPTS) then
@@ -1023,6 +1070,9 @@ end
 local function enqueueJoin(placeId, jobId, label, allowQueue)
     local pid = tonumber(placeId) or game.PlaceId
     local jid = tostring(jobId or "")
+    if jid ~= "" and isJobBlacklisted(jid) then
+        return false
+    end
     local maxAtt = (allowQueue == false) and 1 or QUEUE_MAX_ATTEMPTS
 
     if allowQueue == false then
@@ -1038,20 +1088,20 @@ local function enqueueJoin(placeId, jobId, label, allowQueue)
         dispatchTeleport(item)
         queueState.current = nil
         notifyQueue()
-        return
+        return true
     end
 
     if queueState.current and queueState.current.placeId == pid and queueState.current.jobId == jid then
         queueState.current.attempts = 0
         notifyQueue()
         scheduleNextQueueAttempt(0.25)
-        return
+        return true
     end
     for _, existing in ipairs(queueState.items) do
         if existing.placeId == pid and existing.jobId == jid then
             existing.attempts = 0
             notifyQueue()
-            return
+            return true
         end
     end
 
@@ -1073,6 +1123,7 @@ local function enqueueJoin(placeId, jobId, label, allowQueue)
         table.insert(queueState.items, item)
         notifyQueue()
     end
+    return true
 end
 
 local lastErrSignature = ""
@@ -1488,6 +1539,7 @@ local function buildUI(title, onResetLogs)
     local function clearLogsUI()
         stopAlarm()
         clearQueue()
+        badJobIds = {}
         logEntries = {}
         for _, child in ipairs(list:GetChildren()) do
             if child:IsA("Frame") then
@@ -2323,7 +2375,7 @@ syncStatsLabel()
 
 queueState.onFatalError = function(reason)
     syncStatsLabel()
-    ui.status.Text = "Blocked/267 -> stopped: " .. tostring(reason)
+    ui.status.Text = "Blocked/267 -> skipped & stopped: " .. tostring(reason)
     ui.status.TextColor3 = RED
 end
 
@@ -2352,6 +2404,10 @@ ui.button.MouseButton1Click:Connect(function()
 end)
 
 local function join(log)
+    if isJobBlacklisted(log.job_id) then
+        ui.status.Text, ui.status.TextColor3 = "Skipped blacklisted server (267/unverified).", GREY
+        return
+    end
     local label = ("%s [%s] %s"):format(log.name, log.mutation, log.value_text)
     ui.status.Text, ui.status.TextColor3 = "Joining: " .. label .. "...", WHITE
     enqueueJoin(log.place_id, log.job_id, label, true)
@@ -2410,7 +2466,7 @@ while true do
         local best
         for _, log in ipairs(data.logs or {}) do
             local dedupKey = tostring(log.id or "") .. ":" .. tostring(log.job_id or "")
-            if not seen[dedupKey] and log.job_id ~= game.JobId then
+            if not seen[dedupKey] and log.job_id ~= game.JobId and not isJobBlacklisted(log.job_id) then
                 seen[dedupKey] = true
                 local shown = addRow(
                     ui,
