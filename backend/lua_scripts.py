@@ -677,8 +677,9 @@ local RED = Color3.fromRGB(231, 76, 60)
 local DEFAULT_SOUND_ID = "rbxassetid://9125402735"
 local CONFIG_FILE = "horloge_config.json"
 local ALARM_DURATION = 6
-local TELEPORT_RETRY_DELAY = 1.0
-local TELEPORT_MAX_RETRIES = 12
+local QUEUE_RETRY_DELAY = 1.6
+local QUEUE_MAX_ATTEMPTS = 12
+local TELEPORT_COOLDOWN = 4.0
 
 local configState = {
     alarmEnabled = true,
@@ -873,128 +874,200 @@ local function playAlarm(force)
     end)
 end
 
-local joiningUntil = 0
-local teleportFailedEvent = Instance.new("BindableEvent")
-
-local tpState = {
-    active = false,
-    placeId = nil,
-    jobId = nil,
-    retries = 0,
+-- =========================================================
+-- JOIN QUEUE SYSTEM (file d'attente + cooldown + anti-boucle)
+-- =========================================================
+local queueState = {
+    items = {},
+    current = nil,
     lockUntil = 0,
-    retryScheduled = false,
-    sessionId = 0
+    scheduled = false,
+    gen = 0,
+    onUpdate = nil
 }
 
-local function clearTeleportRetry()
-    tpState.active = false
-    tpState.placeId = nil
-    tpState.jobId = nil
-    tpState.retries = 0
-    tpState.lockUntil = 0
-    tpState.retryScheduled = false
-    tpState.sessionId = tpState.sessionId + 1
+local function notifyQueue()
+    if type(queueState.onUpdate) == "function" then
+        pcall(queueState.onUpdate, queueState)
+    end
 end
 
-local function launchTarget(placeId, jobId, allowRetry)
-    local pid = tonumber(placeId) or game.PlaceId
-    local jid = tostring(jobId or "")
+local function clearQueue()
+    queueState.gen = queueState.gen + 1
+    queueState.items = {}
+    queueState.current = nil
+    queueState.lockUntil = 0
+    queueState.scheduled = false
+    notifyQueue()
+end
+
+local function dispatchTeleport(item)
+    if not item then return false end
+    local pid = tonumber(item.placeId) or game.PlaceId
+    local jid = tostring(item.jobId or "")
     local now = tick()
 
-    if allowRetry then
-        tpState.sessionId = tpState.sessionId + 1
-        tpState.active = true
-        tpState.placeId = pid
-        tpState.jobId = jid
-        tpState.retries = 0
-        tpState.retryScheduled = false
-    else
-        clearTeleportRetry()
+    if now < queueState.lockUntil then
+        return false
     end
 
-    tpState.lockUntil = now + 3.5
-    local sid = tpState.sessionId
+    item.attempts = (item.attempts or 0) + 1
+    queueState.lockUntil = now + TELEPORT_COOLDOWN
 
-    task.delay(3.5, function()
-        if tpState.sessionId == sid and tick() >= tpState.lockUntil then
-            tpState.lockUntil = 0
-        end
-    end)
-
+    local ok = false
     if jid ~= "" then
-        return pcall(function()
+        ok = pcall(function()
             TeleportService:TeleportToPlaceInstance(pid, jid, LP)
         end)
+    else
+        ok = pcall(function()
+            TeleportService:Teleport(pid, LP)
+        end)
     end
-    return pcall(function()
-        TeleportService:Teleport(pid, LP)
-    end)
+    notifyQueue()
+    return ok
 end
 
-local function triggerRetryAttempt(reason)
-    if not tpState.active or not tpState.placeId then
+local function scheduleNextQueueAttempt(delaySec)
+    if queueState.scheduled then return end
+    local target = queueState.current or queueState.items[1]
+    if not target then
+        queueState.current = nil
+        notifyQueue()
         return
     end
-    if tpState.retryScheduled then
-        return
-    end
-    if tpState.retries >= TELEPORT_MAX_RETRIES then
-        clearTeleportRetry()
-        return
-    end
+    queueState.current = target
+    queueState.scheduled = true
+    local myGen = queueState.gen
+    local waitTime = math.max(0.5, tonumber(delaySec) or QUEUE_RETRY_DELAY)
 
-    tpState.retryScheduled = true
-    tpState.retries = tpState.retries + 1
-    local sid = tpState.sessionId
-    local pid = tpState.placeId
-    local jid = tpState.jobId
+    task.delay(waitTime, function()
+        if queueState.gen ~= myGen then return end
+        queueState.scheduled = false
 
-    task.delay(TELEPORT_RETRY_DELAY, function()
-        if tpState.sessionId ~= sid or not tpState.active then
+        local active = queueState.current
+        if not active then
+            if #queueState.items > 0 then
+                active = table.remove(queueState.items, 1)
+                queueState.current = active
+            else
+                notifyQueue()
+                return
+            end
+        end
+
+        if (active.attempts or 0) >= (active.maxAttempts or QUEUE_MAX_ATTEMPTS) then
+            if #queueState.items > 0 then
+                queueState.current = table.remove(queueState.items, 1)
+                queueState.current.attempts = 0
+                notifyQueue()
+                scheduleNextQueueAttempt(0.4)
+            else
+                queueState.current = nil
+                queueState.lockUntil = 0
+                notifyQueue()
+            end
             return
         end
-        tpState.retryScheduled = false
-        tpState.lockUntil = tick() + 3.5
 
-        task.delay(3.5, function()
-            if tpState.sessionId == sid and tick() >= tpState.lockUntil then
-                tpState.lockUntil = 0
-            end
-        end)
+        local now = tick()
+        if now < queueState.lockUntil then
+            scheduleNextQueueAttempt((queueState.lockUntil - now) + 0.15)
+            return
+        end
 
-        if jid and jid ~= "" then
-            pcall(function()
-                TeleportService:TeleportToPlaceInstance(pid, jid, LP)
-            end)
-        else
-            pcall(function()
-                TeleportService:Teleport(pid, LP)
-            end)
+        dispatchTeleport(active)
+        if queueState.current == active and (active.attempts or 0) < (active.maxAttempts or QUEUE_MAX_ATTEMPTS) then
+            scheduleNextQueueAttempt(QUEUE_RETRY_DELAY)
         end
     end)
 end
 
-local function raiseTeleportInitFailedEvent(player, teleportResult, errorMessage, customData)
-    tpState.lockUntil = 0
-    joiningUntil = 0
-    teleportFailedEvent:Fire(player, teleportResult, errorMessage, customData)
-    if tpState.active then
-        triggerRetryAttempt("TeleportInitFailed")
+local function enqueueJoin(placeId, jobId, label, allowQueue)
+    local pid = tonumber(placeId) or game.PlaceId
+    local jid = tostring(jobId or "")
+    local maxAtt = (allowQueue == false) and 1 or QUEUE_MAX_ATTEMPTS
+
+    if allowQueue == false then
+        clearQueue()
+        local item = {
+            placeId = pid,
+            jobId = jid,
+            label = tostring(label or (jid ~= "" and jid or tostring(pid))),
+            attempts = 0,
+            maxAttempts = 1
+        }
+        queueState.current = item
+        dispatchTeleport(item)
+        queueState.current = nil
+        notifyQueue()
+        return
+    end
+
+    -- Evite les doublons identiques en file d'attente
+    if queueState.current and queueState.current.placeId == pid and queueState.current.jobId == jid then
+        queueState.current.attempts = 0
+        notifyQueue()
+        scheduleNextQueueAttempt(0.25)
+        return
+    end
+    for _, existing in ipairs(queueState.items) do
+        if existing.placeId == pid and existing.jobId == jid then
+            existing.attempts = 0
+            notifyQueue()
+            return
+        end
+    end
+
+    local item = {
+        placeId = pid,
+        jobId = jid,
+        label = tostring(label or (jid ~= "" and jid or tostring(pid))),
+        attempts = 0,
+        maxAttempts = maxAtt
+    }
+
+    if not queueState.current then
+        queueState.current = item
+        if tick() >= queueState.lockUntil then
+            dispatchTeleport(item)
+        end
+        scheduleNextQueueAttempt(QUEUE_RETRY_DELAY)
+    else
+        table.insert(queueState.items, item)
+        notifyQueue()
     end
 end
 
-TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, errorMessage, customData)
-    raiseTeleportInitFailedEvent(player, teleportResult, errorMessage, customData)
-end)
-
+local lastErrSignature = ""
+local lastErrTime = 0
 GuiService.ErrorMessageChanged:Connect(function(msg)
-    if not tpState.active or not msg or msg == "" then
+    if not msg or msg == "" then return end
+    local active = queueState.current
+    if not active then return end
+
+    local low = string.lower(tostring(msg))
+    local isRetryable = string.find(low, "full", 1, true)
+        or string.find(low, "teleport", 1, true)
+        or string.find(low, "queue", 1, true)
+        or string.find(low, "restricted", 1, true)
+
+    if not isRetryable then return end
+
+    -- Anti-boucle / anti-reentrance : ignore les doublons en moins de 0.6s
+    local now = tick()
+    if low == lastErrSignature and (now - lastErrTime) < 0.6 then
         return
     end
-    local low = string.lower(tostring(msg))
-    if string.find(low, "full", 1, true) or string.find(low, "teleport", 1, true) then
-        raiseTeleportInitFailedEvent(LP, Enum.TeleportResult.Failure, tostring(msg), nil)
+    lastErrSignature = low
+    lastErrTime = now
+
+    if string.find(low, "previous teleport", 1, true) or string.find(low, "isteleporting", 1, true) then
+        queueState.lockUntil = math.max(queueState.lockUntil, now + 1.5)
+    else
+        queueState.lockUntil = 0
     end
+    scheduleNextQueueAttempt(QUEUE_RETRY_DELAY)
 end)
 
 local function triggerExperience(ui, accentColor)
@@ -1306,12 +1379,12 @@ local function buildUI(title, onResetLogs)
     }, logsPage)
 
     local button = new("TextButton", {
-        Size = UDim2.new(1, -104, 0, 34),
+        Size = UDim2.new(1, -206, 0, 34),
         Position = UDim2.fromOffset(0, 40),
         BackgroundColor3 = WHITE,
         Text = "...",
         Font = Enum.Font.GothamBold,
-        TextSize = 12,
+        TextSize = 11,
         TextColor3 = BG_DARK,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -1319,9 +1392,28 @@ local function buildUI(title, onResetLogs)
     corner(button, 5)
     blackStroke(button, 1.5, 0)
 
+    local clearQueueBtn = new("TextButton", {
+        Size = UDim2.fromOffset(100, 34),
+        Position = UDim2.new(1, -200, 0, 40),
+        BackgroundColor3 = BTN_DARK,
+        Text = "CLEAR QUEUE",
+        Font = Enum.Font.GothamBold,
+        TextSize = 10,
+        TextColor3 = WHITE,
+        BorderSizePixel = 0,
+        AutoButtonColor = true
+    }, logsPage)
+    corner(clearQueueBtn, 5)
+    blackStroke(clearQueueBtn, 1.5, 0)
+    clearQueueBtn.MouseButton1Click:Connect(function()
+        clearQueue()
+        status.Text = "Join queue cleared."
+        status.TextColor3 = GREY
+    end)
+
     local resetLogBtn = new("TextButton", {
-        Size = UDim2.fromOffset(96, 34),
-        Position = UDim2.new(1, -96, 0, 40),
+        Size = UDim2.fromOffset(94, 34),
+        Position = UDim2.new(1, -94, 0, 40),
         BackgroundColor3 = BTN_DARK,
         Text = "RESET LOG",
         Font = Enum.Font.GothamBold,
@@ -1354,7 +1446,7 @@ local function buildUI(title, onResetLogs)
 
     local function clearLogsUI()
         stopAlarm()
-        clearTeleportRetry()
+        clearQueue()
         logEntries = {}
         for _, child in ipairs(list:GetChildren()) do
             if child:IsA("Frame") then
@@ -2135,7 +2227,7 @@ local hopTry = 0
 local function hop()
     hopTry = hopTry + 1
     if hopTry % 2 == 1 then
-        launchTarget(game.PlaceId, "", false)
+        enqueueJoin(game.PlaceId, "", "Hop", false)
         return
     end
     local body = httpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId))
@@ -2148,9 +2240,9 @@ local function hop()
         end)
     end
     if #servers > 0 then
-        launchTarget(game.PlaceId, servers[math.random(1, #servers)], false)
+        enqueueJoin(game.PlaceId, servers[math.random(1, #servers)], "Hop", false)
     else
-        launchTarget(game.PlaceId, "", false)
+        enqueueJoin(game.PlaceId, "", "Hop", false)
     end
 end
 '''
@@ -2171,8 +2263,35 @@ if not auth then
 end
 triggerExperience(ui, WHITE)
 local autoJoin = auth.auto_join
+local baseStatsText = "Divisions: " .. table.concat(auth.divisions, ", ")
+
+local function syncStatsLabel()
+    local qCount = #queueState.items + (queueState.current and 1 or 0)
+    if qCount > 0 and queueState.current then
+        ui.stats.Text = ("%s  |  Queue: %d (%d/%d)"):format(
+            baseStatsText,
+            qCount,
+            queueState.current.attempts or 0,
+            queueState.current.maxAttempts or QUEUE_MAX_ATTEMPTS
+        )
+    else
+        ui.stats.Text = baseStatsText
+    end
+end
+syncStatsLabel()
+
+queueState.onUpdate = function(q)
+    syncStatsLabel()
+    if q.current then
+        ui.status.Text, ui.status.TextColor3 = ("Queueing %s [try %d/%d]..."):format(
+            q.current.label,
+            q.current.attempts or 0,
+            q.current.maxAttempts or QUEUE_MAX_ATTEMPTS
+        ), WHITE
+    end
+end
+
 ui.status.Text, ui.status.TextColor3 = "Connected as " .. auth.username .. " - waiting for logs...", WHITE
-ui.stats.Text = "Divisions: " .. table.concat(auth.divisions, ", ")
 
 local function refreshBtn()
     ui.button.Text = autoJoin and "AUTO JOIN: ON" or "AUTO JOIN: OFF"
@@ -2186,17 +2305,36 @@ ui.button.MouseButton1Click:Connect(function()
 end)
 
 local function join(log)
-    if tick() < joiningUntil then return end
-    joiningUntil = tick() + 8
-    ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), WHITE
-    launchTarget(log.place_id, log.job_id, true)
+    local label = ("%s [%s] %s"):format(log.name, log.mutation, log.value_text)
+    ui.status.Text, ui.status.TextColor3 = "Queued: " .. label .. "...", WHITE
+    enqueueJoin(log.place_id, log.job_id, label, true)
 end
 
-teleportFailedEvent.Event:Connect(function(_, result)
-    if tpState.active then
-        ui.status.Text, ui.status.TextColor3 = ("Join failed (%s) - retrying #%d..."):format(tostring(result), tpState.retries + 1), GREY
-    else
+TeleportService.TeleportInitFailed:Connect(function(_, result)
+    local active = queueState.current
+    if not active then
         ui.status.Text, ui.status.TextColor3 = "Join failed (" .. tostring(result) .. ") - waiting next log", GREY
+        return
+    end
+
+    local resStr = tostring(result)
+    if string.find(string.lower(resStr), "previous", 1, true) then
+        queueState.lockUntil = math.max(queueState.lockUntil, tick() + 1.5)
+    else
+        queueState.lockUntil = 0
+    end
+
+    if (active.attempts or 0) < (active.maxAttempts or QUEUE_MAX_ATTEMPTS) then
+        ui.status.Text, ui.status.TextColor3 = ("Queue %s (%s) - retry #%d/%d..."):format(
+            active.label,
+            resStr,
+            (active.attempts or 0) + 1,
+            active.maxAttempts or QUEUE_MAX_ATTEMPTS
+        ), GREY
+        scheduleNextQueueAttempt(QUEUE_RETRY_DELAY)
+    else
+        clearQueue()
+        ui.status.Text, ui.status.TextColor3 = "Queue timeout (" .. resStr .. ") - waiting next log", GREY
     end
 end)
 
@@ -2227,8 +2365,8 @@ while true do
                     ui,
                     ("%s [%s] %s"):format(log.name, log.mutation, log.value_text),
                     TIER_COLORS[log.tier] or WHITE,
-                    "JOIN",
-                    function() joiningUntil = 0; join(log) end,
+                    "QUEUE",
+                    function() join(log) end,
                     log.name,
                     log.image,
                     true,
@@ -2265,7 +2403,7 @@ end
 setStats(st)
 refreshBtn()
 
-teleportFailedEvent.Event:Connect(function(_, result)
+TeleportService.TeleportInitFailed:Connect(function(_, result)
     setStatus("Hop failed (" .. tostring(result) .. "), retrying...", GREY)
 end)
 
@@ -2333,7 +2471,7 @@ local TOKEN = "__BOT_TOKEN__"
 local LOADER = 'loadstring(game:HttpGet("' .. API .. '/script/bot.lua?token=' .. TOKEN .. '"))()'
 local ui = buildUI("Horloge Bot")
 local queued = false
-teleportFailedEvent.Event:Connect(function() ui.status.Text = "Hop failed, retrying..." end)
+TeleportService.TeleportInitFailed:Connect(function() ui.status.Text = "Hop failed, retrying..." end)
 while true do
     ui.status.Text = "Scanning..."
     local found, took = deepScan()
