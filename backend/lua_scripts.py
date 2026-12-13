@@ -875,7 +875,7 @@ local function playAlarm(force)
 end
 
 -- =========================================================
--- JOIN QUEUE SYSTEM (file d'attente + cooldown + anti-boucle)
+-- JOIN QUEUE SYSTEM (file d'attente + cooldown + stop 267)
 -- =========================================================
 local queueState = {
     items = {},
@@ -883,8 +883,22 @@ local queueState = {
     lockUntil = 0,
     scheduled = false,
     gen = 0,
-    onUpdate = nil
+    onUpdate = nil,
+    onFatalError = nil
 }
+
+local function isFatalTeleportError(msg)
+    local low = string.lower(tostring(msg or ""))
+    if low == "" then return false end
+    return string.find(low, "267", 1, true) ~= nil
+        or string.find(low, "couldn't be verified", 1, true) ~= nil
+        or string.find(low, "could not be verified", 1, true) ~= nil
+        or string.find(low, "unverified", 1, true) ~= nil
+        or string.find(low, "keep your base safe", 1, true) ~= nil
+        or string.find(low, "join steal a brainrot directly", 1, true) ~= nil
+        or string.find(low, "not authorized", 1, true) ~= nil
+        or string.find(low, "unauthorized", 1, true) ~= nil
+end
 
 local function notifyQueue()
     if type(queueState.onUpdate) == "function" then
@@ -899,6 +913,13 @@ local function clearQueue()
     queueState.lockUntil = 0
     queueState.scheduled = false
     notifyQueue()
+end
+
+local function abortQueueOnFatal(reason)
+    clearQueue()
+    if type(queueState.onFatalError) == "function" then
+        pcall(queueState.onFatalError, tostring(reason or "Erreur 267 / teleport non verifie"))
+    end
 end
 
 local function dispatchTeleport(item)
@@ -1004,7 +1025,6 @@ local function enqueueJoin(placeId, jobId, label, allowQueue)
         return
     end
 
-    -- Evite les doublons identiques en file d'attente
     if queueState.current and queueState.current.placeId == pid and queueState.current.jobId == jid then
         queueState.current.attempts = 0
         notifyQueue()
@@ -1043,6 +1063,12 @@ local lastErrSignature = ""
 local lastErrTime = 0
 GuiService.ErrorMessageChanged:Connect(function(msg)
     if not msg or msg == "" then return end
+
+    if isFatalTeleportError(msg) then
+        abortQueueOnFatal(msg)
+        return
+    end
+
     local active = queueState.current
     if not active then return end
 
@@ -1054,7 +1080,6 @@ GuiService.ErrorMessageChanged:Connect(function(msg)
 
     if not isRetryable then return end
 
-    -- Anti-boucle / anti-reentrance : ignore les doublons en moins de 0.6s
     local now = tick()
     if low == lastErrSignature and (now - lastErrTime) < 0.6 then
         return
@@ -2280,6 +2305,12 @@ local function syncStatsLabel()
 end
 syncStatsLabel()
 
+queueState.onFatalError = function(reason)
+    syncStatsLabel()
+    ui.status.Text = "Queue stopped (unverified/267): " .. tostring(reason)
+    ui.status.TextColor3 = RED
+end
+
 queueState.onUpdate = function(q)
     syncStatsLabel()
     if q.current then
@@ -2311,13 +2342,18 @@ local function join(log)
 end
 
 TeleportService.TeleportInitFailed:Connect(function(_, result)
-    local active = queueState.current
-    if not active then
-        ui.status.Text, ui.status.TextColor3 = "Join failed (" .. tostring(result) .. ") - waiting next log", GREY
+    local resStr = tostring(result)
+    if isFatalTeleportError(resStr) then
+        abortQueueOnFatal(resStr)
         return
     end
 
-    local resStr = tostring(result)
+    local active = queueState.current
+    if not active then
+        ui.status.Text, ui.status.TextColor3 = "Join failed (" .. resStr .. ") - waiting next log", GREY
+        return
+    end
+
     if string.find(string.lower(resStr), "previous", 1, true) then
         queueState.lockUntil = math.max(queueState.lockUntil, tick() + 1.5)
     else
