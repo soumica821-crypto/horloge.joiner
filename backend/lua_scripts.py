@@ -878,6 +878,7 @@ end
 -- NORMAL PLAYER JOIN FLOW (anti-boucle + blacklist 267 + next)
 -- =========================================================
 local badJobIds = {}
+local activeUiInstance = nil
 local queueState = {
     items = {},
     current = nil,
@@ -905,6 +906,9 @@ local function markJobBlacklisted(jobId)
         end
     end
     queueState.items = filtered
+    if activeUiInstance and activeUiInstance.refreshVisibleLogs then
+        pcall(activeUiInstance.refreshVisibleLogs)
+    end
 end
 
 local function isFatalTeleportError(msg)
@@ -942,6 +946,7 @@ local function advanceOrStopAfterFatal(reason)
     if failedJob ~= "" then
         markJobBlacklisted(failedJob)
     end
+    stopAlarm()
 
     queueState.gen = queueState.gen + 1
     queueState.scheduled = false
@@ -1266,6 +1271,9 @@ end
 
 local function shouldShowLog(log)
     if not log then return true end
+    if log.job_id and isJobBlacklisted(log.job_id) then
+        return false
+    end
     if log.name then registerBrainrot(log.name) end
     local key = normalizeBrainrotName(log.name)
     if key ~= "" and configState.brainrotDisabled and configState.brainrotDisabled[key] then
@@ -2080,6 +2088,7 @@ local function buildUI(title, onResetLogs)
         pushLogEntry = nil,
         refreshVisibleLogs = nil
     }
+    activeUiInstance = uiObj
 
     local imgCache = {}
     local getasset = getcustomasset or getsynasset
@@ -2207,8 +2216,12 @@ local function buildUI(title, onResetLogs)
         local meta = filterMeta or {
             name = name or "",
             mutation = "",
-            value_text = text or ""
+            value_text = text or "",
+            job_id = ""
         }
+        if meta.job_id == nil and filterMeta and filterMeta.jobId then
+            meta.job_id = filterMeta.jobId
+        end
         table.insert(logEntries, {
             order = rowOrder,
             text = text,
@@ -2527,7 +2540,8 @@ cycle = function()
             local pseudoLog = {
                 name = b.name,
                 mutation = b.mutation,
-                value_text = b.generation
+                value_text = b.generation,
+                job_id = game.JobId
             }
             local shown = addRow(ui, ("%s [%s] %s"):format(b.name, b.mutation, b.generation), WHITE, nil, nil, b.name, nil, false, pseudoLog)
             if shown then
