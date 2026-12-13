@@ -881,13 +881,39 @@ local function launchTarget(placeId, jobId)
     end
     tpLockUntil = now + 4.0
 
+    local payload = {
+        source = "horloge_joiner",
+        fromPlaceId = game.PlaceId,
+        fromJobId = tostring(game.JobId or ""),
+        ts = os.time()
+    }
+
+    local okAsync, errAsync = pcall(function()
+        if TeleportService.TeleportAsync then
+            local opts = Instance.new("TeleportOptions")
+            if jid ~= "" then
+                opts.ServerInstanceId = jid
+            end
+            pcall(function()
+                opts:SetTeleportData(payload)
+            end)
+            TeleportService:TeleportAsync(pid, {LP}, opts)
+            return true
+        end
+        return false
+    end)
+
+    if okAsync and errAsync == true then
+        return true
+    end
+
     if jid ~= "" then
         return pcall(function()
-            TeleportService:TeleportToPlaceInstance(pid, jid, LP)
+            TeleportService:TeleportToPlaceInstance(pid, jid, LP, payload)
         end)
     end
     return pcall(function()
-        TeleportService:Teleport(pid, LP)
+        TeleportService:Teleport(pid, LP, payload)
     end)
 end
 
