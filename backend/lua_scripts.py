@@ -875,7 +875,7 @@ local function playAlarm(force)
 end
 
 -- =========================================================
--- NORMAL PLAYER JOIN FLOW (anti-boucle + blacklist 267 + next)
+-- NORMAL PLAYER JOIN FLOW (anti-boucle + next sur 267 + DIRECT)
 -- =========================================================
 local badJobIds = {}
 local activeUiInstance = nil
@@ -2150,8 +2150,19 @@ local function buildUI(title, onResetLogs)
 
         if entry.name then brainrotPic(row, entry.name, entry.image) end
 
+        local hasSecondary = (entry.secondaryBtnText and entry.onSecondaryClick) and true or false
+        local hasPrimary = (entry.btnText and entry.onClick) and true or false
+        local rightReserve = -16
+        if hasPrimary and hasSecondary then
+            rightReserve = -148
+        elseif hasPrimary then
+            rightReserve = -84
+        elseif hasSecondary then
+            rightReserve = -78
+        end
+
         new("TextLabel", {
-            Size = UDim2.new(1, (entry.btnText and -84 or -16) - 46, 1, 0),
+            Size = UDim2.new(1, rightReserve - 46, 1, 0),
             Position = UDim2.fromOffset(50, 0),
             BackgroundTransparency = 1,
             Text = entry.text,
@@ -2162,14 +2173,31 @@ local function buildUI(title, onResetLogs)
             TextTruncate = Enum.TextTruncate.AtEnd
         }, row)
 
-        if entry.btnText and entry.onClick then
+        if hasSecondary then
+            local b2 = new("TextButton", {
+                Size = UDim2.fromOffset(64, 26),
+                Position = UDim2.new(1, -72, 0.5, -13),
+                BackgroundColor3 = BTN_DARK,
+                Text = entry.secondaryBtnText,
+                Font = Enum.Font.GothamBold,
+                TextSize = 10,
+                TextColor3 = WHITE,
+                BorderSizePixel = 0
+            }, row)
+            corner(b2, 4)
+            blackStroke(b2, 1.5, 0)
+            b2.MouseButton1Click:Connect(entry.onSecondaryClick)
+        end
+
+        if hasPrimary then
+            local primaryX = hasSecondary and -140 or -76
             local b = new("TextButton", {
-                Size = UDim2.fromOffset(68, 26),
-                Position = UDim2.new(1, -76, 0.5, -13),
+                Size = UDim2.fromOffset(60, 26),
+                Position = UDim2.new(1, primaryX, 0.5, -13),
                 BackgroundColor3 = WHITE,
                 Text = entry.btnText,
                 Font = Enum.Font.GothamBold,
-                TextSize = 11,
+                TextSize = 10,
                 TextColor3 = BG_DARK,
                 BorderSizePixel = 0
             }, row)
@@ -2210,7 +2238,7 @@ local function buildUI(title, onResetLogs)
         rebuildLogsUI(false)
     end
 
-    uiObj.pushLogEntry = function(text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta)
+    uiObj.pushLogEntry = function(text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta, secondaryBtnText, onSecondaryClick)
         if name then registerBrainrot(name) end
         rowOrder = rowOrder - 1
         local meta = filterMeta or {
@@ -2228,6 +2256,8 @@ local function buildUI(title, onResetLogs)
             color = color or WHITE,
             btnText = btnText,
             onClick = onClick,
+            secondaryBtnText = secondaryBtnText,
+            onSecondaryClick = onSecondaryClick,
             name = name,
             image = image,
             filterMeta = meta
@@ -2244,9 +2274,9 @@ local function buildUI(title, onResetLogs)
     return uiObj
 end
 
-local function addRow(ui, text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta)
+local function addRow(ui, text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta, secondaryBtnText, onSecondaryClick)
     if ui and ui.pushLogEntry then
-        return ui.pushLogEntry(text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta)
+        return ui.pushLogEntry(text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta, secondaryBtnText, onSecondaryClick)
     end
     return false
 end
@@ -2426,6 +2456,12 @@ local function join(log)
     enqueueJoin(log.place_id, log.job_id, label, true)
 end
 
+local function joinDirect(log)
+    local label = ("%s [%s] %s"):format(log.name, log.mutation, log.value_text)
+    ui.status.Text, ui.status.TextColor3 = "Direct join: " .. label .. "...", WHITE
+    enqueueJoin(log.place_id, "", label, false)
+end
+
 TeleportService.TeleportInitFailed:Connect(function(_, result)
     local resStr = tostring(result)
     if isFatalTeleportError(resStr) then
@@ -2490,7 +2526,9 @@ while true do
                     log.name,
                     log.image,
                     true,
-                    log
+                    log,
+                    "DIRECT",
+                    function() joinDirect(log) end
                 )
                 if shown and not best then best = log end
             end
