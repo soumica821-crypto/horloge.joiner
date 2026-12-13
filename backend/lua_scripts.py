@@ -677,8 +677,8 @@ local RED = Color3.fromRGB(231, 76, 60)
 local DEFAULT_SOUND_ID = "rbxassetid://9125402735"
 local CONFIG_FILE = "horloge_config.json"
 local ALARM_DURATION = 6
-local TELEPORT_RETRY_DELAY = 1.0
-local TELEPORT_MAX_RETRIES = 12
+local TELEPORT_RETRY_DELAY = 2.0
+local TELEPORT_MAX_RETRIES = 35
 
 local configState = {
     alarmEnabled = true,
@@ -880,7 +880,8 @@ local tpState = {
     retries = 0,
     lockUntil = 0,
     retryScheduled = false,
-    sessionId = 0
+    sessionId = 0,
+    lastErrTick = 0
 }
 
 local function clearTeleportRetry()
@@ -928,7 +929,7 @@ local function launchTarget(placeId, jobId, allowRetry)
     end)
 end
 
-local function triggerRetryAttempt(reason)
+local function triggerRetryAttempt(reason, customDelay)
     if not tpState.active or not tpState.placeId then
         return
     end
@@ -945,8 +946,9 @@ local function triggerRetryAttempt(reason)
     local sid = tpState.sessionId
     local pid = tpState.placeId
     local jid = tpState.jobId
+    local waitTime = tonumber(customDelay) or TELEPORT_RETRY_DELAY
 
-    task.delay(TELEPORT_RETRY_DELAY, function()
+    task.delay(waitTime, function()
         if tpState.sessionId ~= sid or not tpState.active then
             return
         end
@@ -971,15 +973,32 @@ local function triggerRetryAttempt(reason)
     end)
 end
 
+local errorConnBusy = false
 GuiService.ErrorMessageChanged:Connect(function(msg)
-    if not tpState.active or not msg or msg == "" then
-        return
-    end
-    local low = string.lower(tostring(msg))
-    if string.find(low, "full", 1, true) or string.find(low, "teleport", 1, true) then
-        tpState.lockUntil = 0
-        triggerRetryAttempt("ErrorMessageChanged")
-    end
+    if errorConnBusy then return end
+    errorConnBusy = true
+    local ok = pcall(function()
+        if not tpState.active or not msg or msg == "" then
+            return
+        end
+        local now = tick()
+        if now - (tpState.lastErrTick or 0) < 0.25 then
+            return
+        end
+        tpState.lastErrTick = now
+
+        local low = string.lower(tostring(msg))
+        if string.find(low, "is teleporting", 1, true) or string.find(low, "in processing", 1, true) then
+            triggerRetryAttempt("IsTeleporting", TELEPORT_RETRY_DELAY + 1.5)
+        elseif string.find(low, "queue", 1, true) or string.find(low, "ligne", 1, true) or string.find(low, "position", 1, true) then
+            triggerRetryAttempt("JoinQueue", TELEPORT_RETRY_DELAY + 1.0)
+        elseif string.find(low, "full", 1, true) or string.find(low, "teleport", 1, true) then
+            tpState.lockUntil = 0
+            triggerRetryAttempt("ErrorMessageChanged", TELEPORT_RETRY_DELAY)
+        end
+    end)
+    errorConnBusy = false
+    if not ok then end
 end)
 
 local function triggerExperience(ui, accentColor)
@@ -2181,8 +2200,8 @@ TeleportService.TeleportInitFailed:Connect(function(_, result)
     joiningUntil = 0
     tpState.lockUntil = 0
     if tpState.active then
-        ui.status.Text, ui.status.TextColor3 = ("Join failed (%s) - retrying #%d..."):format(tostring(result), tpState.retries + 1), GREY
-        triggerRetryAttempt("TeleportInitFailed")
+        ui.status.Text, ui.status.TextColor3 = ("Queue / Join retry #%d (%s)..."):format(tpState.retries + 1, tostring(result)), GREY
+        triggerRetryAttempt("TeleportInitFailed", TELEPORT_RETRY_DELAY)
     else
         ui.status.Text, ui.status.TextColor3 = "Join failed (" .. tostring(result) .. ") - waiting next log", GREY
     end
