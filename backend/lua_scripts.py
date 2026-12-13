@@ -677,9 +677,9 @@ local RED = Color3.fromRGB(231, 76, 60)
 local DEFAULT_SOUND_ID = "rbxassetid://9125402735"
 local CONFIG_FILE = "horloge_config.json"
 local ALARM_DURATION = 6
-local QUEUE_RETRY_DELAY = 1.6
-local QUEUE_MAX_ATTEMPTS = 12
-local TELEPORT_COOLDOWN = 4.0
+local QUEUE_RETRY_DELAY = 1.2
+local QUEUE_MAX_ATTEMPTS = 8
+local TELEPORT_COOLDOWN = 2.5
 
 local configState = {
     alarmEnabled = true,
@@ -875,7 +875,7 @@ local function playAlarm(force)
 end
 
 -- =========================================================
--- JOIN QUEUE SYSTEM (file d'attente + cooldown + stop 267)
+-- NORMAL PLAYER JOIN FLOW (anti-boucle + stop 267 + next)
 -- =========================================================
 local queueState = {
     items = {},
@@ -915,8 +915,24 @@ local function clearQueue()
     notifyQueue()
 end
 
-local function abortQueueOnFatal(reason)
-    clearQueue()
+local scheduleNextQueueAttempt
+
+local function advanceOrStopAfterFatal(reason)
+    queueState.gen = queueState.gen + 1
+    queueState.scheduled = false
+    queueState.current = nil
+    queueState.lockUntil = tick() + 1.0
+
+    local nextItem = (#queueState.items > 0) and table.remove(queueState.items, 1) or nil
+    if nextItem then
+        nextItem.attempts = 0
+        queueState.current = nextItem
+        notifyQueue()
+        scheduleNextQueueAttempt(0.5)
+        return
+    end
+
+    notifyQueue()
     if type(queueState.onFatalError) == "function" then
         pcall(queueState.onFatalError, tostring(reason or "Erreur 267 / teleport non verifie"))
     end
@@ -949,7 +965,7 @@ local function dispatchTeleport(item)
     return ok
 end
 
-local function scheduleNextQueueAttempt(delaySec)
+scheduleNextQueueAttempt = function(delaySec)
     if queueState.scheduled then return end
     local target = queueState.current or queueState.items[1]
     if not target then
@@ -960,7 +976,7 @@ local function scheduleNextQueueAttempt(delaySec)
     queueState.current = target
     queueState.scheduled = true
     local myGen = queueState.gen
-    local waitTime = math.max(0.5, tonumber(delaySec) or QUEUE_RETRY_DELAY)
+    local waitTime = math.max(0.45, tonumber(delaySec) or QUEUE_RETRY_DELAY)
 
     task.delay(waitTime, function()
         if queueState.gen ~= myGen then return end
@@ -982,7 +998,7 @@ local function scheduleNextQueueAttempt(delaySec)
                 queueState.current = table.remove(queueState.items, 1)
                 queueState.current.attempts = 0
                 notifyQueue()
-                scheduleNextQueueAttempt(0.4)
+                scheduleNextQueueAttempt(0.45)
             else
                 queueState.current = nil
                 queueState.lockUntil = 0
@@ -1065,7 +1081,7 @@ GuiService.ErrorMessageChanged:Connect(function(msg)
     if not msg or msg == "" then return end
 
     if isFatalTeleportError(msg) then
-        abortQueueOnFatal(msg)
+        advanceOrStopAfterFatal(msg)
         return
     end
 
@@ -2307,14 +2323,14 @@ syncStatsLabel()
 
 queueState.onFatalError = function(reason)
     syncStatsLabel()
-    ui.status.Text = "Queue stopped (unverified/267): " .. tostring(reason)
+    ui.status.Text = "Blocked/267 -> stopped: " .. tostring(reason)
     ui.status.TextColor3 = RED
 end
 
 queueState.onUpdate = function(q)
     syncStatsLabel()
     if q.current then
-        ui.status.Text, ui.status.TextColor3 = ("Queueing %s [try %d/%d]..."):format(
+        ui.status.Text, ui.status.TextColor3 = ("Joining %s [%d/%d]..."):format(
             q.current.label,
             q.current.attempts or 0,
             q.current.maxAttempts or QUEUE_MAX_ATTEMPTS
@@ -2337,14 +2353,14 @@ end)
 
 local function join(log)
     local label = ("%s [%s] %s"):format(log.name, log.mutation, log.value_text)
-    ui.status.Text, ui.status.TextColor3 = "Queued: " .. label .. "...", WHITE
+    ui.status.Text, ui.status.TextColor3 = "Joining: " .. label .. "...", WHITE
     enqueueJoin(log.place_id, log.job_id, label, true)
 end
 
 TeleportService.TeleportInitFailed:Connect(function(_, result)
     local resStr = tostring(result)
     if isFatalTeleportError(resStr) then
-        abortQueueOnFatal(resStr)
+        advanceOrStopAfterFatal(resStr)
         return
     end
 
@@ -2361,7 +2377,7 @@ TeleportService.TeleportInitFailed:Connect(function(_, result)
     end
 
     if (active.attempts or 0) < (active.maxAttempts or QUEUE_MAX_ATTEMPTS) then
-        ui.status.Text, ui.status.TextColor3 = ("Queue %s (%s) - retry #%d/%d..."):format(
+        ui.status.Text, ui.status.TextColor3 = ("Joining %s (%s) - retry #%d/%d..."):format(
             active.label,
             resStr,
             (active.attempts or 0) + 1,
@@ -2369,8 +2385,7 @@ TeleportService.TeleportInitFailed:Connect(function(_, result)
         ), GREY
         scheduleNextQueueAttempt(QUEUE_RETRY_DELAY)
     else
-        clearQueue()
-        ui.status.Text, ui.status.TextColor3 = "Queue timeout (" .. resStr .. ") - waiting next log", GREY
+        advanceOrStopAfterFatal("max attempts (" .. resStr .. ")")
     end
 end)
 
