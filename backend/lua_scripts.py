@@ -651,7 +651,6 @@ COMMON = r'''
 if not game:IsLoaded() then game.Loaded:Wait() end
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
-local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -677,9 +676,6 @@ local RED = Color3.fromRGB(231, 76, 60)
 local DEFAULT_SOUND_ID = "rbxassetid://9125402735"
 local CONFIG_FILE = "horloge_config.json"
 local ALARM_DURATION = 6
-local QUEUE_RETRY_DELAY = 1.2
-local QUEUE_MAX_ATTEMPTS = 8
-local TELEPORT_COOLDOWN = 2.5
 
 local configState = {
     alarmEnabled = true,
@@ -874,298 +870,26 @@ local function playAlarm(force)
     end)
 end
 
--- =========================================================
--- NORMAL PLAYER JOIN FLOW (anti-boucle + next sur 267 + DIRECT)
--- =========================================================
-local badJobIds = {}
-local activeUiInstance = nil
-local queueState = {
-    items = {},
-    current = nil,
-    lockUntil = 0,
-    scheduled = false,
-    gen = 0,
-    onUpdate = nil,
-    onFatalError = nil
-}
+local tpLockUntil = 0
 
-local function isJobBlacklisted(jobId)
-    local jid = tostring(jobId or "")
-    return jid ~= "" and badJobIds[jid] == true
-end
-
-local function markJobBlacklisted(jobId)
-    local jid = tostring(jobId or "")
-    if jid ~= "" then
-        badJobIds[jid] = true
-    end
-    local filtered = {}
-    for _, item in ipairs(queueState.items) do
-        if tostring(item.jobId or "") ~= jid then
-            table.insert(filtered, item)
-        end
-    end
-    queueState.items = filtered
-    if activeUiInstance and activeUiInstance.refreshVisibleLogs then
-        pcall(activeUiInstance.refreshVisibleLogs)
-    end
-end
-
-local function isFatalTeleportError(msg)
-    local low = string.lower(tostring(msg or ""))
-    if low == "" then return false end
-    return string.find(low, "267", 1, true) ~= nil
-        or string.find(low, "couldn't be verified", 1, true) ~= nil
-        or string.find(low, "could not be verified", 1, true) ~= nil
-        or string.find(low, "unverified", 1, true) ~= nil
-        or string.find(low, "keep your base safe", 1, true) ~= nil
-        or string.find(low, "join steal a brainrot directly", 1, true) ~= nil
-        or string.find(low, "not authorized", 1, true) ~= nil
-        or string.find(low, "unauthorized", 1, true) ~= nil
-end
-
-local function notifyQueue()
-    if type(queueState.onUpdate) == "function" then
-        pcall(queueState.onUpdate, queueState)
-    end
-end
-
-local function clearQueue()
-    queueState.gen = queueState.gen + 1
-    queueState.items = {}
-    queueState.current = nil
-    queueState.lockUntil = 0
-    queueState.scheduled = false
-    notifyQueue()
-end
-
-local scheduleNextQueueAttempt
-
-local function advanceOrStopAfterFatal(reason)
-    local failedJob = queueState.current and tostring(queueState.current.jobId or "") or ""
-    if failedJob ~= "" then
-        markJobBlacklisted(failedJob)
-    end
-    stopAlarm()
-
-    queueState.gen = queueState.gen + 1
-    queueState.scheduled = false
-    queueState.current = nil
-    queueState.lockUntil = tick() + 1.0
-
-    local nextItem = nil
-    while #queueState.items > 0 do
-        local candidate = table.remove(queueState.items, 1)
-        if not isJobBlacklisted(candidate.jobId) then
-            nextItem = candidate
-            break
-        end
-    end
-
-    if nextItem then
-        nextItem.attempts = 0
-        queueState.current = nextItem
-        notifyQueue()
-        scheduleNextQueueAttempt(0.5)
-        return
-    end
-
-    notifyQueue()
-    if type(queueState.onFatalError) == "function" then
-        pcall(queueState.onFatalError, tostring(reason or "Erreur 267 / teleport non verifie"))
-    end
-end
-
-local function dispatchTeleport(item)
-    if not item then return false end
-    local pid = tonumber(item.placeId) or game.PlaceId
-    local jid = tostring(item.jobId or "")
-    if jid ~= "" and isJobBlacklisted(jid) then
-        return false
-    end
-    local now = tick()
-
-    if now < queueState.lockUntil then
-        return false
-    end
-
-    item.attempts = (item.attempts or 0) + 1
-    queueState.lockUntil = now + TELEPORT_COOLDOWN
-
-    local ok = false
-    if jid ~= "" then
-        ok = pcall(function()
-            TeleportService:TeleportToPlaceInstance(pid, jid, LP)
-        end)
-    else
-        ok = pcall(function()
-            TeleportService:Teleport(pid, LP)
-        end)
-    end
-    notifyQueue()
-    return ok
-end
-
-scheduleNextQueueAttempt = function(delaySec)
-    if queueState.scheduled then return end
-    local target = queueState.current or queueState.items[1]
-    if not target then
-        queueState.current = nil
-        notifyQueue()
-        return
-    end
-    if isJobBlacklisted(target.jobId) then
-        if queueState.current == target then queueState.current = nil end
-        notifyQueue()
-        return
-    end
-    queueState.current = target
-    queueState.scheduled = true
-    local myGen = queueState.gen
-    local waitTime = math.max(0.45, tonumber(delaySec) or QUEUE_RETRY_DELAY)
-
-    task.delay(waitTime, function()
-        if queueState.gen ~= myGen then return end
-        queueState.scheduled = false
-
-        local active = queueState.current
-        if not active then
-            if #queueState.items > 0 then
-                active = table.remove(queueState.items, 1)
-                queueState.current = active
-            else
-                notifyQueue()
-                return
-            end
-        end
-
-        if isJobBlacklisted(active.jobId) then
-            queueState.current = nil
-            notifyQueue()
-            return
-        end
-
-        if (active.attempts or 0) >= (active.maxAttempts or QUEUE_MAX_ATTEMPTS) then
-            if #queueState.items > 0 then
-                queueState.current = table.remove(queueState.items, 1)
-                queueState.current.attempts = 0
-                notifyQueue()
-                scheduleNextQueueAttempt(0.45)
-            else
-                queueState.current = nil
-                queueState.lockUntil = 0
-                notifyQueue()
-            end
-            return
-        end
-
-        local now = tick()
-        if now < queueState.lockUntil then
-            scheduleNextQueueAttempt((queueState.lockUntil - now) + 0.15)
-            return
-        end
-
-        dispatchTeleport(active)
-        if queueState.current == active and (active.attempts or 0) < (active.maxAttempts or QUEUE_MAX_ATTEMPTS) then
-            scheduleNextQueueAttempt(QUEUE_RETRY_DELAY)
-        end
-    end)
-end
-
-local function enqueueJoin(placeId, jobId, label, allowQueue)
+local function launchTarget(placeId, jobId)
     local pid = tonumber(placeId) or game.PlaceId
     local jid = tostring(jobId or "")
-    if jid ~= "" and isJobBlacklisted(jid) then
+    local now = tick()
+    if now < tpLockUntil then
         return false
     end
-    local maxAtt = (allowQueue == false) and 1 or QUEUE_MAX_ATTEMPTS
+    tpLockUntil = now + 4.0
 
-    if allowQueue == false then
-        clearQueue()
-        local item = {
-            placeId = pid,
-            jobId = jid,
-            label = tostring(label or (jid ~= "" and jid or tostring(pid))),
-            attempts = 0,
-            maxAttempts = 1
-        }
-        queueState.current = item
-        dispatchTeleport(item)
-        queueState.current = nil
-        notifyQueue()
-        return true
+    if jid ~= "" then
+        return pcall(function()
+            TeleportService:TeleportToPlaceInstance(pid, jid, LP)
+        end)
     end
-
-    if queueState.current and queueState.current.placeId == pid and queueState.current.jobId == jid then
-        queueState.current.attempts = 0
-        notifyQueue()
-        scheduleNextQueueAttempt(0.25)
-        return true
-    end
-    for _, existing in ipairs(queueState.items) do
-        if existing.placeId == pid and existing.jobId == jid then
-            existing.attempts = 0
-            notifyQueue()
-            return true
-        end
-    end
-
-    local item = {
-        placeId = pid,
-        jobId = jid,
-        label = tostring(label or (jid ~= "" and jid or tostring(pid))),
-        attempts = 0,
-        maxAttempts = maxAtt
-    }
-
-    if not queueState.current then
-        queueState.current = item
-        if tick() >= queueState.lockUntil then
-            dispatchTeleport(item)
-        end
-        scheduleNextQueueAttempt(QUEUE_RETRY_DELAY)
-    else
-        table.insert(queueState.items, item)
-        notifyQueue()
-    end
-    return true
+    return pcall(function()
+        TeleportService:Teleport(pid, LP)
+    end)
 end
-
-local lastErrSignature = ""
-local lastErrTime = 0
-GuiService.ErrorMessageChanged:Connect(function(msg)
-    if not msg or msg == "" then return end
-
-    if isFatalTeleportError(msg) then
-        advanceOrStopAfterFatal(msg)
-        return
-    end
-
-    local active = queueState.current
-    if not active then return end
-
-    local low = string.lower(tostring(msg))
-    local isRetryable = string.find(low, "full", 1, true)
-        or string.find(low, "teleport", 1, true)
-        or string.find(low, "queue", 1, true)
-        or string.find(low, "restricted", 1, true)
-
-    if not isRetryable then return end
-
-    local now = tick()
-    if low == lastErrSignature and (now - lastErrTime) < 0.6 then
-        return
-    end
-    lastErrSignature = low
-    lastErrTime = now
-
-    if string.find(low, "previous teleport", 1, true) or string.find(low, "isteleporting", 1, true) then
-        queueState.lockUntil = math.max(queueState.lockUntil, now + 1.5)
-    else
-        queueState.lockUntil = 0
-    end
-    scheduleNextQueueAttempt(QUEUE_RETRY_DELAY)
-end)
 
 local function triggerExperience(ui, accentColor)
     if ui and ui.main then
@@ -1271,9 +995,6 @@ end
 
 local function shouldShowLog(log)
     if not log then return true end
-    if log.job_id and isJobBlacklisted(log.job_id) then
-        return false
-    end
     if log.name then registerBrainrot(log.name) end
     local key = normalizeBrainrotName(log.name)
     if key ~= "" and configState.brainrotDisabled and configState.brainrotDisabled[key] then
@@ -1479,12 +1200,12 @@ local function buildUI(title, onResetLogs)
     }, logsPage)
 
     local button = new("TextButton", {
-        Size = UDim2.new(1, -206, 0, 34),
+        Size = UDim2.new(1, -104, 0, 34),
         Position = UDim2.fromOffset(0, 40),
         BackgroundColor3 = WHITE,
         Text = "...",
         Font = Enum.Font.GothamBold,
-        TextSize = 11,
+        TextSize = 12,
         TextColor3 = BG_DARK,
         BorderSizePixel = 0,
         AutoButtonColor = true
@@ -1492,28 +1213,9 @@ local function buildUI(title, onResetLogs)
     corner(button, 5)
     blackStroke(button, 1.5, 0)
 
-    local clearQueueBtn = new("TextButton", {
-        Size = UDim2.fromOffset(100, 34),
-        Position = UDim2.new(1, -200, 0, 40),
-        BackgroundColor3 = BTN_DARK,
-        Text = "CLEAR QUEUE",
-        Font = Enum.Font.GothamBold,
-        TextSize = 10,
-        TextColor3 = WHITE,
-        BorderSizePixel = 0,
-        AutoButtonColor = true
-    }, logsPage)
-    corner(clearQueueBtn, 5)
-    blackStroke(clearQueueBtn, 1.5, 0)
-    clearQueueBtn.MouseButton1Click:Connect(function()
-        clearQueue()
-        status.Text = "Join queue cleared."
-        status.TextColor3 = GREY
-    end)
-
     local resetLogBtn = new("TextButton", {
-        Size = UDim2.fromOffset(94, 34),
-        Position = UDim2.new(1, -94, 0, 40),
+        Size = UDim2.fromOffset(96, 34),
+        Position = UDim2.new(1, -96, 0, 40),
         BackgroundColor3 = BTN_DARK,
         Text = "RESET LOG",
         Font = Enum.Font.GothamBold,
@@ -1546,8 +1248,7 @@ local function buildUI(title, onResetLogs)
 
     local function clearLogsUI()
         stopAlarm()
-        clearQueue()
-        badJobIds = {}
+        tpLockUntil = 0
         logEntries = {}
         for _, child in ipairs(list:GetChildren()) do
             if child:IsA("Frame") then
@@ -2088,7 +1789,6 @@ local function buildUI(title, onResetLogs)
         pushLogEntry = nil,
         refreshVisibleLogs = nil
     }
-    activeUiInstance = uiObj
 
     local imgCache = {}
     local getasset = getcustomasset or getsynasset
@@ -2150,19 +1850,8 @@ local function buildUI(title, onResetLogs)
 
         if entry.name then brainrotPic(row, entry.name, entry.image) end
 
-        local hasSecondary = (entry.secondaryBtnText and entry.onSecondaryClick) and true or false
-        local hasPrimary = (entry.btnText and entry.onClick) and true or false
-        local rightReserve = -16
-        if hasPrimary and hasSecondary then
-            rightReserve = -148
-        elseif hasPrimary then
-            rightReserve = -84
-        elseif hasSecondary then
-            rightReserve = -78
-        end
-
         new("TextLabel", {
-            Size = UDim2.new(1, rightReserve - 46, 1, 0),
+            Size = UDim2.new(1, (entry.btnText and -84 or -16) - 46, 1, 0),
             Position = UDim2.fromOffset(50, 0),
             BackgroundTransparency = 1,
             Text = entry.text,
@@ -2173,31 +1862,14 @@ local function buildUI(title, onResetLogs)
             TextTruncate = Enum.TextTruncate.AtEnd
         }, row)
 
-        if hasSecondary then
-            local b2 = new("TextButton", {
-                Size = UDim2.fromOffset(64, 26),
-                Position = UDim2.new(1, -72, 0.5, -13),
-                BackgroundColor3 = BTN_DARK,
-                Text = entry.secondaryBtnText,
-                Font = Enum.Font.GothamBold,
-                TextSize = 10,
-                TextColor3 = WHITE,
-                BorderSizePixel = 0
-            }, row)
-            corner(b2, 4)
-            blackStroke(b2, 1.5, 0)
-            b2.MouseButton1Click:Connect(entry.onSecondaryClick)
-        end
-
-        if hasPrimary then
-            local primaryX = hasSecondary and -140 or -76
+        if entry.btnText and entry.onClick then
             local b = new("TextButton", {
-                Size = UDim2.fromOffset(60, 26),
-                Position = UDim2.new(1, primaryX, 0.5, -13),
+                Size = UDim2.fromOffset(68, 26),
+                Position = UDim2.new(1, -76, 0.5, -13),
                 BackgroundColor3 = WHITE,
                 Text = entry.btnText,
                 Font = Enum.Font.GothamBold,
-                TextSize = 10,
+                TextSize = 11,
                 TextColor3 = BG_DARK,
                 BorderSizePixel = 0
             }, row)
@@ -2238,26 +1910,20 @@ local function buildUI(title, onResetLogs)
         rebuildLogsUI(false)
     end
 
-    uiObj.pushLogEntry = function(text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta, secondaryBtnText, onSecondaryClick)
+    uiObj.pushLogEntry = function(text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta)
         if name then registerBrainrot(name) end
         rowOrder = rowOrder - 1
         local meta = filterMeta or {
             name = name or "",
             mutation = "",
-            value_text = text or "",
-            job_id = ""
+            value_text = text or ""
         }
-        if meta.job_id == nil and filterMeta and filterMeta.jobId then
-            meta.job_id = filterMeta.jobId
-        end
         table.insert(logEntries, {
             order = rowOrder,
             text = text,
             color = color or WHITE,
             btnText = btnText,
             onClick = onClick,
-            secondaryBtnText = secondaryBtnText,
-            onSecondaryClick = onSecondaryClick,
             name = name,
             image = image,
             filterMeta = meta
@@ -2274,9 +1940,9 @@ local function buildUI(title, onResetLogs)
     return uiObj
 end
 
-local function addRow(ui, text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta, secondaryBtnText, onSecondaryClick)
+local function addRow(ui, text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta)
     if ui and ui.pushLogEntry then
-        return ui.pushLogEntry(text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta, secondaryBtnText, onSecondaryClick)
+        return ui.pushLogEntry(text, color, btnText, onClick, name, image, playAlertOnAdd, filterMeta)
     end
     return false
 end
@@ -2288,36 +1954,16 @@ local function txt(o)
     return o.Text
 end
 
-local function isValidBrainrotName(name)
-    local cleaned = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
-    if cleaned == "" then return nil end
-    local low = string.lower(cleaned)
-    if low == "displayname" or low == "mutation" or low == "generation" or low == "label" then
-        return nil
-    end
-    if knownSet[low] then
-        return cleaned
-    end
-    return nil
-end
-
 local function readOverhead(ov)
-    local rawName = txt(ov:FindFirstChild("DisplayName", true))
-    local name = isValidBrainrotName(rawName)
-    if not name then return nil end
-
+    local name = txt(ov:FindFirstChild("DisplayName", true))
+    if not name or name == "" or name == "DisplayName" then return nil end
     local m = ov:FindFirstChild("Mutation", true)
     local mut = (m and m.Visible and txt(m)) or "Normal"
-    mut = tostring(mut or "Normal"):gsub("^%s+", ""):gsub("%s+$", "")
-    if mut == "" or string.lower(mut) == "mutation" then mut = "Normal" end
-
+    if mut == "" or mut == "Mutation" then mut = "Normal" end
     local gen = ""
     for _, l in ipairs(ov:GetDescendants()) do
         local t = txt(l)
-        if t and string.find(t, "/s", 1, true) then
-            gen = tostring(t):gsub("^%s+", ""):gsub("%s+$", "")
-            break
-        end
+        if t and string.find(t, "/s", 1, true) then gen = t; break end
     end
     return {name = name, mutation = mut, generation = gen}
 end
@@ -2327,23 +1973,13 @@ pcall(function()
     local models = ReplicatedStorage:FindFirstChild("Models")
     local animals = models and models:FindFirstChild("Animals")
     if animals then
-        for _, a in ipairs(animals:GetChildren()) do
-            local valid = isValidBrainrotName(a.Name)
-            if valid then ANIMALS[string.lower(valid)] = valid end
-        end
+        for _, a in ipairs(animals:GetChildren()) do ANIMALS[a.Name] = true end
     end
 end)
 
 local function scan()
     local found, seen = {}, {}
-    local function push(key, d)
-        if not d or not d.name then return end
-        local dedup = string.lower(d.name) .. "|" .. string.lower(d.mutation or "Normal") .. "|" .. tostring(key)
-        if seen[dedup] then return end
-        seen[dedup] = true
-        table.insert(found, d)
-    end
-
+    local function push(key, d) if d and not seen[key] then seen[key] = true; table.insert(found, d) end end
     local plots = workspace:FindFirstChild("Plots")
     if plots then
         for _, plot in ipairs(plots:GetChildren()) do
@@ -2351,31 +1987,36 @@ local function scan()
             if pods then
                 for _, pod in ipairs(pods:GetChildren()) do
                     local ov = pod:FindFirstChild("AnimalOverhead", true)
-                    if ov then
-                        push(ov:GetDebugId(), readOverhead(ov))
-                    end
+                    if ov then push(ov, readOverhead(ov)) end
                 end
             end
         end
     end
-
     for _, d in ipairs(workspace:GetDescendants()) do
-        if d.Name == "AnimalOverhead" then
-            push(d:GetDebugId(), readOverhead(d))
+        if d.Name == "AnimalOverhead" then push(d, readOverhead(d)) end
+    end
+    if #found == 0 and plots and next(ANIMALS) then
+        for _, d in ipairs(plots:GetDescendants()) do
+            if d:IsA("Model") and ANIMALS[d.Name] then
+                push(d, {name = d.Name, mutation = tostring(d:GetAttribute("Mutation") or "Normal"), generation = ""})
+            end
         end
     end
-
     return found
 end
 
-local function deepScan()
-    local t0, last, stable, all = tick(), -1, tick(), {}
-    repeat
-        all = scan()
-        if #all ~= last then last, stable = #all, tick() end
-        task.wait(0.35)
-    until tick() - t0 >= 4.5 or (tick() - t0 >= 1.2 and tick() - stable >= 0.9)
-    return all, tick() - t0
+local function scanEverySecond(onUpdate)
+    local t0 = tick()
+    local last = scan()
+    if type(onUpdate) == "function" then
+        onUpdate(last, tick() - t0)
+    end
+    task.wait(1)
+    local now = scan()
+    if type(onUpdate) == "function" then
+        onUpdate(now, tick() - t0)
+    end
+    return now, tick() - t0
 end
 
 local function httpGet(url)
@@ -2392,7 +2033,7 @@ local hopTry = 0
 local function hop()
     hopTry = hopTry + 1
     if hopTry % 2 == 1 then
-        enqueueJoin(game.PlaceId, "", "Hop", false)
+        launchTarget(game.PlaceId, "")
         return
     end
     local body = httpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId))
@@ -2405,9 +2046,9 @@ local function hop()
         end)
     end
     if #servers > 0 then
-        enqueueJoin(game.PlaceId, servers[math.random(1, #servers)], "Hop", false)
+        launchTarget(game.PlaceId, servers[math.random(1, #servers)])
     else
-        enqueueJoin(game.PlaceId, "", "Hop", false)
+        launchTarget(game.PlaceId, "")
     end
 end
 '''
@@ -2428,41 +2069,8 @@ if not auth then
 end
 triggerExperience(ui, WHITE)
 local autoJoin = auth.auto_join
-local baseStatsText = "Divisions: " .. table.concat(auth.divisions, ", ")
-
-local function syncStatsLabel()
-    local qCount = #queueState.items + (queueState.current and 1 or 0)
-    if qCount > 0 and queueState.current then
-        ui.stats.Text = ("%s  |  Queue: %d (%d/%d)"):format(
-            baseStatsText,
-            qCount,
-            queueState.current.attempts or 0,
-            queueState.current.maxAttempts or QUEUE_MAX_ATTEMPTS
-        )
-    else
-        ui.stats.Text = baseStatsText
-    end
-end
-syncStatsLabel()
-
-queueState.onFatalError = function(reason)
-    syncStatsLabel()
-    ui.status.Text = "Blocked/267 -> skipped & stopped: " .. tostring(reason)
-    ui.status.TextColor3 = RED
-end
-
-queueState.onUpdate = function(q)
-    syncStatsLabel()
-    if q.current then
-        ui.status.Text, ui.status.TextColor3 = ("Joining %s [%d/%d]..."):format(
-            q.current.label,
-            q.current.attempts or 0,
-            q.current.maxAttempts or QUEUE_MAX_ATTEMPTS
-        ), WHITE
-    end
-end
-
 ui.status.Text, ui.status.TextColor3 = "Connected as " .. auth.username .. " - waiting for logs...", WHITE
+ui.stats.Text = "Divisions: " .. table.concat(auth.divisions, ", ")
 
 local function refreshBtn()
     ui.button.Text = autoJoin and "AUTO JOIN: ON" or "AUTO JOIN: OFF"
@@ -2475,58 +2083,26 @@ ui.button.MouseButton1Click:Connect(function()
     if r then autoJoin = r.auto_join; refreshBtn() end
 end)
 
+local joiningUntil = 0
 local function join(log)
-    if isJobBlacklisted(log.job_id) then
-        ui.status.Text, ui.status.TextColor3 = "Skipped blacklisted server (267/unverified).", GREY
-        return
-    end
-    local label = ("%s [%s] %s"):format(log.name, log.mutation, log.value_text)
-    ui.status.Text, ui.status.TextColor3 = "Joining: " .. label .. "...", WHITE
-    enqueueJoin(log.place_id, log.job_id, label, true)
+    if tick() < joiningUntil then return end
+    joiningUntil = tick() + 8
+    ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), WHITE
+    launchTarget(log.place_id, log.job_id)
 end
-
-local function joinDirect(log)
-    local label = ("%s [%s] %s"):format(log.name, log.mutation, log.value_text)
-    ui.status.Text, ui.status.TextColor3 = "Direct join: " .. label .. "...", WHITE
-    enqueueJoin(log.place_id, "", label, false)
-end
-
 TeleportService.TeleportInitFailed:Connect(function(_, result)
-    local resStr = tostring(result)
-    if isFatalTeleportError(resStr) then
-        advanceOrStopAfterFatal(resStr)
-        return
-    end
-
-    local active = queueState.current
-    if not active then
-        ui.status.Text, ui.status.TextColor3 = "Join failed (" .. resStr .. ") - waiting next log", GREY
-        return
-    end
-
-    if string.find(string.lower(resStr), "previous", 1, true) then
-        queueState.lockUntil = math.max(queueState.lockUntil, tick() + 1.5)
-    else
-        queueState.lockUntil = 0
-    end
-
-    if (active.attempts or 0) < (active.maxAttempts or QUEUE_MAX_ATTEMPTS) then
-        ui.status.Text, ui.status.TextColor3 = ("Joining %s (%s) - retry #%d/%d..."):format(
-            active.label,
-            resStr,
-            (active.attempts or 0) + 1,
-            active.maxAttempts or QUEUE_MAX_ATTEMPTS
-        ), GREY
-        scheduleNextQueueAttempt(QUEUE_RETRY_DELAY)
-    else
-        advanceOrStopAfterFatal("max attempts (" .. resStr .. ")")
-    end
+    joiningUntil = 0
+    tpLockUntil = 0
+    ui.status.Text, ui.status.TextColor3 = "Join failed (" .. tostring(result) .. ") - waiting next log", GREY
 end)
 
 if auth.self_bot then
     task.spawn(function()
-        local found = scan()
-        if #found > 0 then call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found}) end
+        while true do
+            local found = scan()
+            if #found > 0 then call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found}) end
+            task.wait(1)
+        end
     end)
 end
 
@@ -2544,20 +2120,18 @@ while true do
         local best
         for _, log in ipairs(data.logs or {}) do
             local dedupKey = tostring(log.id or "") .. ":" .. tostring(log.job_id or "")
-            if not seen[dedupKey] and log.job_id ~= game.JobId and not isJobBlacklisted(log.job_id) then
+            if not seen[dedupKey] and log.job_id ~= game.JobId then
                 seen[dedupKey] = true
                 local shown = addRow(
                     ui,
                     ("%s [%s] %s"):format(log.name, log.mutation, log.value_text),
                     TIER_COLORS[log.tier] or WHITE,
-                    "QUEUE",
-                    function() join(log) end,
+                    "JOIN",
+                    function() joiningUntil = 0; tpLockUntil = 0; join(log) end,
                     log.name,
                     log.image,
                     true,
-                    log,
-                    "DIRECT",
-                    function() joinDirect(log) end
+                    log
                 )
                 if shown and not best then best = log end
             end
@@ -2571,6 +2145,7 @@ end
 OWNER_SELFBOT = COMMON + r'''
 local KEY = (getgenv and getgenv().script_key) or script_key
 local HWID = getHwid()
+local LOADER = 'getgenv().script_key="' .. tostring(KEY) .. '"; loadstring(game:HttpGet("' .. API .. '/script/selfbot.lua"))()'
 local ui = buildUI("Horloge Self Bot")
 local st, err = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
 if not st then
@@ -2578,7 +2153,7 @@ if not st then
     return
 end
 triggerExperience(ui, WHITE)
-local enabled = st.enabled
+local enabled, running, queued = st.enabled, false, false
 local function setStatus(t, c) ui.status.Text, ui.status.TextColor3 = t, c or GREY end
 local function setStats(s) ui.stats.Text = ("Servers scanned: %d  |  Brainrots shared: %d"):format(s.runs or 0, s.logged or 0) end
 local function refreshBtn()
@@ -2589,70 +2164,26 @@ end
 setStats(st)
 refreshBtn()
 
-local function snapshotSignature(list)
-    local parts = {}
-    for _, b in ipairs(list or {}) do
-        table.insert(parts, tostring(b.name or "") .. "|" .. tostring(b.mutation or "") .. "|" .. tostring(b.generation or ""))
-    end
-    table.sort(parts)
-    return table.concat(parts, ";")
-end
+TeleportService.TeleportInitFailed:Connect(function(_, result)
+    setStatus("Hop failed (" .. tostring(result) .. "), retrying...", GREY)
+end)
 
-local dirty = true
-local lastSig = ""
-local scanning = false
-local totalRuns = tonumber(st.runs) or 0
-local totalLogged = tonumber(st.logged) or 0
-
-local function markDirty()
-    if enabled then
-        dirty = true
-    end
-end
-
-local function hookServerChanges()
-    local plots = workspace:FindFirstChild("Plots")
-    if plots then
-        plots.DescendantAdded:Connect(markDirty)
-        plots.DescendantRemoving:Connect(markDirty)
-        plots.DescendantChanged:Connect(markDirty)
-    end
-    workspace.DescendantAdded:Connect(function(d)
-        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[string.lower(d.Name)]) then
-            markDirty()
-        end
-    end)
-    workspace.DescendantRemoving:Connect(function(d)
-        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[string.lower(d.Name)]) then
-            markDirty()
-        end
-    end)
-end
-pcall(hookServerChanges)
-
-local function runOnce(forceReport)
-    if not enabled or scanning then return end
-    scanning = true
-    dirty = false
-    setStatus("Scanning server " .. string.sub(game.JobId, 1, 8) .. "...", WHITE)
-    local found, took = deepScan()
-    if #found == 0 then
-        lastSig = ""
-        setStatus(("Empty server (0 brainrots) - nothing sent (%.1fs)"):format(took), GREY)
-        scanning = false
-        return
-    end
-    local sig = snapshotSignature(found)
-    if forceReport or sig ~= lastSig then
-        lastSig = sig
+local cycle
+cycle = function()
+    if running then return end
+    running = true
+    while enabled do
+        setStatus("Scanning server " .. string.sub(game.JobId, 1, 8) .. "...", WHITE)
+        local found, took = scanEverySecond(function(curList, elapsed)
+            setStatus(("Scanning server %s (%.1fs) - %d found..."):format(string.sub(game.JobId, 1, 8), elapsed, #curList), WHITE)
+        end)
         local r, e = call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found, selfbot = true})
         local anyShown = false
         for _, b in ipairs(found) do
             local pseudoLog = {
                 name = b.name,
                 mutation = b.mutation,
-                value_text = b.generation,
-                job_id = game.JobId
+                value_text = b.generation
             }
             local shown = addRow(ui, ("%s [%s] %s"):format(b.name, b.mutation, b.generation), WHITE, nil, nil, b.name, nil, false, pseudoLog)
             if shown then
@@ -2663,47 +2194,37 @@ local function runOnce(forceReport)
             playAlarm(false)
         end
         if r then
-            totalRuns = tonumber(r.runs) or (totalRuns + 1)
-            totalLogged = tonumber(r.logged) or totalLogged
-            setStats({runs = totalRuns, logged = totalLogged})
-            setStatus(("%d brainrots scanned, %d shared in %.1fs (staying in server)"):format(#found, r.inserted or 0, took), WHITE)
+            setStats(r)
+            setStatus(("%d brainrots scanned, %d shared in %.1fs -> hopping"):format(#found, r.inserted, took), WHITE)
         else
             setStatus("Report failed: " .. tostring(e), GREY)
         end
-    else
-        setStatus(("No change (%d brainrots) - staying in server"):format(#found), GREY)
+        local s2 = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
+        if s2 then enabled = s2.enabled end
+        if not enabled then break end
+        if qot and not queued then queued = true; qot(LOADER) end
+        pcall(hop)
+        task.wait(6)
+        local s3 = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
+        if s3 then enabled = s3.enabled end
     end
-    scanning = false
+    running = false
+    setStatus("Self bot stopped. Press START to run.", GREY)
+    refreshBtn()
 end
-
-task.spawn(function()
-    local first = true
-    while true do
-        if enabled then
-            if first or dirty then
-                runOnce(first)
-                first = false
-            end
-        end
-        task.wait(1.5)
-    end
-end)
 
 ui.button.MouseButton1Click:Connect(function()
     local r = call("POST", "/script/selfbot/set", {key = KEY, hwid = HWID, enabled = not enabled})
     if r then
         enabled = r.enabled
         refreshBtn()
-        if enabled then
-            dirty = true
-            runOnce(true)
-        else
-            setStatus("Self bot stopped. Press START to run.", GREY)
-        end
+        if enabled then task.spawn(cycle) end
     end
 end)
 
-if not enabled then
+if enabled then
+    task.spawn(cycle)
+else
     setStatus("Self bot stopped. Press START to run.", GREY)
 end
 '''
@@ -2711,93 +2232,31 @@ end
 BOT = COMMON + r'''
 local TOKEN = "__BOT_TOKEN__"
 local ui = buildUI("Horloge Bot")
-
-local function snapshotSignature(list)
+local function signature(list)
     local parts = {}
-    for _, b in ipairs(list or {}) do
-        table.insert(parts, tostring(b.name or "") .. "|" .. tostring(b.mutation or "") .. "|" .. tostring(b.generation or ""))
+    for _, item in ipairs(list or {}) do
+        table.insert(parts, tostring(item.name or "") .. "|" .. tostring(item.mutation or "") .. "|" .. tostring(item.generation or ""))
     end
     table.sort(parts)
     return table.concat(parts, ";")
 end
 
-local dirty = true
-local lastSig = ""
-local scanning = false
-local totalRuns = 0
-local totalShared = 0
-
-local function syncBotStats()
-    ui.stats.Text = ("Scans: %d  |  Brainrots shared: %d  |  Server: %s"):format(
-        totalRuns,
-        totalShared,
-        string.sub(tostring(game.JobId or ""), 1, 8)
-    )
-end
-syncBotStats()
-
-local function markDirty()
-    dirty = true
-end
-
-local function hookServerChanges()
-    local plots = workspace:FindFirstChild("Plots")
-    if plots then
-        plots.DescendantAdded:Connect(markDirty)
-        plots.DescendantRemoving:Connect(markDirty)
-        plots.DescendantChanged:Connect(markDirty)
-    end
-    workspace.DescendantAdded:Connect(function(d)
-        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[string.lower(d.Name)]) then
-            markDirty()
-        end
-    end)
-    workspace.DescendantRemoving:Connect(function(d)
-        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[string.lower(d.Name)]) then
-            markDirty()
-        end
-    end)
-end
-pcall(hookServerChanges)
-
-local function runBotScan(forceReport)
-    if scanning then return end
-    scanning = true
-    dirty = false
-    ui.status.Text = "Scanning (staying in server)..."
-    local found, took = deepScan()
-    totalRuns = totalRuns + 1
-    if #found == 0 then
-        lastSig = ""
-        syncBotStats()
-        ui.status.Text = ("Empty server (0 brainrots) - nothing sent in %.1fs"):format(took)
-        scanning = false
-        return
-    end
-    local sig = snapshotSignature(found)
-    if forceReport or sig ~= lastSig then
+local lastSig = nil
+while true do
+    ui.status.Text = "Scanning..."
+    local t0 = tick()
+    local found = scan()
+    local took = tick() - t0
+    local sig = signature(found)
+    if sig ~= lastSig then
         lastSig = sig
         local r = call("POST", "/logs/ingest", {job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found}, {["X-Bot-Token"] = TOKEN})
-        local inserted = (r and tonumber(r.inserted)) or 0
-        totalShared = totalShared + inserted
-        syncBotStats()
-        ui.status.Text = ("%d scanned, %d shared in %.1fs (watching changes)"):format(#found, inserted, took)
+        ui.status.Text = ("%d scanned, %d shared in %.1fs"):format(#found, r and r.inserted or 0, took)
     else
-        syncBotStats()
-        ui.status.Text = ("No change (%d scanned) - watching changes"):format(#found)
+        ui.status.Text = ("%d scanned (no new changes) in %.1fs"):format(#found, took)
     end
-    scanning = false
+    task.wait(1)
 end
-
-task.spawn(function()
-    runBotScan(true)
-    while true do
-        if dirty then
-            runBotScan(false)
-        end
-        task.wait(1.5)
-    end
-end)
 '''
 
 
