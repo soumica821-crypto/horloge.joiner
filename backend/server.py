@@ -1044,14 +1044,46 @@ class Ingest(BaseModel):
 async def ingest(body: Ingest, x_bot_token: Optional[str] = Header(None)):
     if x_bot_token != BOT_TOKEN:
         raise HTTPException(401, "Invalid bot token")
-    n = 0
-    for f in body.brainrots[:120]:
-        if await insert_log(f.name, f.mutation, body.job_id, body.place_id, body.players, f.generation, "bot"):
-            n += 1
-    await db.selfbot_runs.insert_one({"id": str(uuid.uuid4()), "job_id": body.job_id, "place_id": body.place_id,
-                                      "scanned": len(body.brainrots), "logged": n, "source": "bot", "created_at": now()})
-    return {"inserted": n}
 
+    n = 0
+
+    for f in body.brainrots[:120]:
+        if await insert_log(
+            f.name, f.mutation, body.job_id,
+            body.place_id, body.players, f.generation, "bot"
+        ):
+            n += 1
+
+    if body.bases:
+        await db.base_scans.update_one(
+            {
+                "job_id": body.job_id,
+                "place_id": body.place_id
+            },
+            {
+                "$set": {
+                    "bases": [
+                        base.model_dump()
+                        for base in body.bases
+                    ],
+                    "updated_at": now(),
+                    "source": "bot"
+                }
+            },
+            upsert=True
+        )
+
+    await db.selfbot_runs.insert_one({
+        "id": str(uuid.uuid4()),
+        "job_id": body.job_id,
+        "place_id": body.place_id,
+        "scanned": len(body.brainrots),
+        "logged": n,
+        "source": "bot",
+        "created_at": now()
+    })
+
+    return {"inserted": n}
 
 def log_view(log, divisions):
     d = clean(log)
