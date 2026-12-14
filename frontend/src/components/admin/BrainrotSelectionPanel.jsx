@@ -55,16 +55,7 @@ export default function BrainrotSelectionPanel({ o, reload }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // Ne détecte que les vrais changements des paramètres sauvegardés.
-  const savedSelectionKey = JSON.stringify(
-    o.settings?.division_brainrots ?? {}
-  );
-
-  useEffect(() => {
-    setSelected(
-      normalizeSelection(JSON.parse(savedSelectionKey))
-    );
-  }, [savedSelectionKey]);
+  
 
   useEffect(() => {
     api.get("/brainrots")
