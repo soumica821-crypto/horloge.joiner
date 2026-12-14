@@ -1689,22 +1689,63 @@ async def script_poll(body: Poll):
         "server_time": t.isoformat()
     }
 
-
 @api.post("/script/report")
 async def script_report(body: Report):
     user = await script_user(body)
+
     if not await user_access(user):
         raise HTTPException(402, "No active slot")
+
     n = 0
+
     for f in body.brainrots[:120]:
-        if await insert_log(f.name, f.mutation, body.job_id, body.place_id, body.players, f.generation,
-                            f"selfbot:{user['username']}"):
+        if await insert_log(
+            f.name,
+            f.mutation,
+            body.job_id,
+            body.place_id,
+            body.players,
+            f.generation,
+            f"selfbot:{user['username']}"
+        ):
             n += 1
+
+    await db.base_scans.update_one(
+        {
+            "job_id": body.job_id,
+            "place_id": body.place_id
+        },
+        {
+            "$set": {
+                "bases": [
+                    base.model_dump()
+                    for base in body.bases
+                ],
+                "updated_at": now(),
+                "source": "selfbot"
+            }
+        },
+        upsert=True
+    )
+
     if body.selfbot and user["is_admin"]:
-        await db.selfbot_runs.insert_one({"id": str(uuid.uuid4()), "job_id": body.job_id, "place_id": body.place_id,
-                                          "scanned": len(body.brainrots), "logged": n, "source": "selfbot", "created_at": now()})
-        return {"inserted": n, **await selfbot_stats()}
+        await db.selfbot_runs.insert_one({
+            "id": str(uuid.uuid4()),
+            "job_id": body.job_id,
+            "place_id": body.place_id,
+            "scanned": len(body.brainrots),
+            "logged": n,
+            "source": "selfbot",
+            "created_at": now()
+        })
+
+        return {
+            "inserted": n,
+            **await selfbot_stats()
+        }
+
     return {"inserted": n}
+
 
 async def selfbot_stats():
     agg = await db.selfbot_runs.aggregate([{"$match": {"source": {"$ne": "bot"}}}, {"$group": {"_id": None, "runs": {"$sum": 1}, "logged": {"$sum": "$logged"}}}]).to_list(1)
