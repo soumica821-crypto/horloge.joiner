@@ -2288,16 +2288,36 @@ local function txt(o)
     return o.Text
 end
 
+local function isValidBrainrotName(name)
+    local cleaned = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
+    if cleaned == "" then return nil end
+    local low = string.lower(cleaned)
+    if low == "displayname" or low == "mutation" or low == "generation" or low == "label" then
+        return nil
+    end
+    if knownSet[low] then
+        return cleaned
+    end
+    return nil
+end
+
 local function readOverhead(ov)
-    local name = txt(ov:FindFirstChild("DisplayName", true))
-    if not name or name == "" or name == "DisplayName" then return nil end
+    local rawName = txt(ov:FindFirstChild("DisplayName", true))
+    local name = isValidBrainrotName(rawName)
+    if not name then return nil end
+
     local m = ov:FindFirstChild("Mutation", true)
     local mut = (m and m.Visible and txt(m)) or "Normal"
-    if mut == "" or mut == "Mutation" then mut = "Normal" end
+    mut = tostring(mut or "Normal"):gsub("^%s+", ""):gsub("%s+$", "")
+    if mut == "" or string.lower(mut) == "mutation" then mut = "Normal" end
+
     local gen = ""
     for _, l in ipairs(ov:GetDescendants()) do
         local t = txt(l)
-        if t and string.find(t, "/s", 1, true) then gen = t; break end
+        if t and string.find(t, "/s", 1, true) then
+            gen = tostring(t):gsub("^%s+", ""):gsub("%s+$", "")
+            break
+        end
     end
     return {name = name, mutation = mut, generation = gen}
 end
@@ -2307,13 +2327,23 @@ pcall(function()
     local models = ReplicatedStorage:FindFirstChild("Models")
     local animals = models and models:FindFirstChild("Animals")
     if animals then
-        for _, a in ipairs(animals:GetChildren()) do ANIMALS[a.Name] = true end
+        for _, a in ipairs(animals:GetChildren()) do
+            local valid = isValidBrainrotName(a.Name)
+            if valid then ANIMALS[string.lower(valid)] = valid end
+        end
     end
 end)
 
 local function scan()
     local found, seen = {}, {}
-    local function push(key, d) if d and not seen[key] then seen[key] = true; table.insert(found, d) end end
+    local function push(key, d)
+        if not d or not d.name then return end
+        local dedup = string.lower(d.name) .. "|" .. string.lower(d.mutation or "Normal") .. "|" .. tostring(key)
+        if seen[dedup] then return end
+        seen[dedup] = true
+        table.insert(found, d)
+    end
+
     local plots = workspace:FindFirstChild("Plots")
     if plots then
         for _, plot in ipairs(plots:GetChildren()) do
@@ -2321,21 +2351,20 @@ local function scan()
             if pods then
                 for _, pod in ipairs(pods:GetChildren()) do
                     local ov = pod:FindFirstChild("AnimalOverhead", true)
-                    if ov then push(ov, readOverhead(ov)) end
+                    if ov then
+                        push(ov:GetDebugId(), readOverhead(ov))
+                    end
                 end
             end
         end
     end
+
     for _, d in ipairs(workspace:GetDescendants()) do
-        if d.Name == "AnimalOverhead" then push(d, readOverhead(d)) end
-    end
-    if #found == 0 and plots and next(ANIMALS) then
-        for _, d in ipairs(plots:GetDescendants()) do
-            if d:IsA("Model") and ANIMALS[d.Name] then
-                push(d, {name = d.Name, mutation = tostring(d:GetAttribute("Mutation") or "Normal"), generation = ""})
-            end
+        if d.Name == "AnimalOverhead" then
+            push(d:GetDebugId(), readOverhead(d))
         end
     end
+
     return found
 end
 
@@ -2589,12 +2618,12 @@ local function hookServerChanges()
         plots.DescendantChanged:Connect(markDirty)
     end
     workspace.DescendantAdded:Connect(function(d)
-        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[d.Name]) then
+        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[string.lower(d.Name)]) then
             markDirty()
         end
     end)
     workspace.DescendantRemoving:Connect(function(d)
-        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[d.Name]) then
+        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[string.lower(d.Name)]) then
             markDirty()
         end
     end)
@@ -2607,6 +2636,12 @@ local function runOnce(forceReport)
     dirty = false
     setStatus("Scanning server " .. string.sub(game.JobId, 1, 8) .. "...", WHITE)
     local found, took = deepScan()
+    if #found == 0 then
+        lastSig = ""
+        setStatus(("Empty server (0 brainrots) - nothing sent (%.1fs)"):format(took), GREY)
+        scanning = false
+        return
+    end
     local sig = snapshotSignature(found)
     if forceReport or sig ~= lastSig then
         lastSig = sig
@@ -2713,12 +2748,12 @@ local function hookServerChanges()
         plots.DescendantChanged:Connect(markDirty)
     end
     workspace.DescendantAdded:Connect(function(d)
-        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[d.Name]) then
+        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[string.lower(d.Name)]) then
             markDirty()
         end
     end)
     workspace.DescendantRemoving:Connect(function(d)
-        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[d.Name]) then
+        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[string.lower(d.Name)]) then
             markDirty()
         end
     end)
@@ -2732,6 +2767,13 @@ local function runBotScan(forceReport)
     ui.status.Text = "Scanning (staying in server)..."
     local found, took = deepScan()
     totalRuns = totalRuns + 1
+    if #found == 0 then
+        lastSig = ""
+        syncBotStats()
+        ui.status.Text = ("Empty server (0 brainrots) - nothing sent in %.1fs"):format(took)
+        scanning = false
+        return
+    end
     local sig = snapshotSignature(found)
     if forceReport or sig ~= lastSig then
         lastSig = sig
