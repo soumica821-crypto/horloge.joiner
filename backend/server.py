@@ -1025,11 +1025,20 @@ class Found(BaseModel):
     mutation: str = "Normal"
     generation: str = ""
 
+class BaseInfo(BaseModel):
+    base: str
+    owner: Optional[str] = None
+    locked: Optional[bool] = None
+    timer: Optional[str] = None
+
+
+
 class Ingest(BaseModel):
     job_id: str
     place_id: int = PLACE_ID
     players: int = 0
     brainrots: List[Found] = Field(default_factory=list)
+    bases: List[BaseInfo] = Field(default_factory=list)
 
 @api.post("/logs/ingest")
 async def ingest(body: Ingest, x_bot_token: Optional[str] = Header(None)):
@@ -1538,7 +1547,7 @@ class Report(ScriptAuth):
     players: int = 0
     brainrots: List[Found] = Field(default_factory=list)
     selfbot: bool = False
-
+    bases: List[BaseInfo] = Field(default_factory=list)
 
 async def script_user(body: ScriptAuth):
     user = await db.users.find_one({"key": body.key}, {"_id": 0})
