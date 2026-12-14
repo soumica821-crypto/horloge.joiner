@@ -55,18 +55,23 @@ export default function BrainrotSelectionPanel({ o, reload }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
+  // Ne détecte que les vrais changements des paramètres sauvegardés.
+  const savedSelectionKey = JSON.stringify(
+    o.settings?.division_brainrots ?? {}
+  );
+
+  useEffect(() => {
+    setSelected(
+      normalizeSelection(JSON.parse(savedSelectionKey))
+    );
+  }, [savedSelectionKey]);
+
   useEffect(() => {
     api.get("/brainrots")
       .then((r) => setBrainrots(r.data.brainrots || []))
       .catch(() => setBrainrots([]))
       .finally(() => setLoading(false));
   }, []);
-
-  useEffect(() => {
-    setSelected(
-      normalizeSelection(o.settings?.division_brainrots)
-    );
-  }, [o.settings?.division_brainrots]);
 
   const filtered = useMemo(() => {
     return brainrots.filter((b) =>
@@ -92,11 +97,20 @@ export default function BrainrotSelectionPanel({ o, reload }) {
   };
 
   const handleSave = async () => {
+    if (saving) return;
+
     setSaving(true);
+
+    // Copie de la sélection au moment du clic.
+    const selectionToSave = {
+      promax: [...selected.promax],
+      midlight: [...selected.midlight],
+      farmer: [...selected.farmer],
+    };
 
     try {
       await saveSettings(
-        { division_brainrots: selected },
+        { division_brainrots: selectionToSave },
         reload
       );
     } finally {
@@ -123,6 +137,7 @@ export default function BrainrotSelectionPanel({ o, reload }) {
             {DIVISIONS.map((item) => (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => setDivision(item.id)}
                 className={`rounded-xl border px-4 py-2 text-sm font-semibold ${
                   division === item.id
@@ -202,6 +217,7 @@ export default function BrainrotSelectionPanel({ o, reload }) {
         </div>
 
         <button
+          type="button"
           onClick={handleSave}
           disabled={saving}
           className="btn-primary mt-6 w-full rounded-xl px-5 py-3 font-semibold disabled:opacity-50"
