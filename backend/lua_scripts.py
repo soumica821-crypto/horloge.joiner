@@ -2542,7 +2542,6 @@ end
 OWNER_SELFBOT = COMMON + r'''
 local KEY = (getgenv and getgenv().script_key) or script_key
 local HWID = getHwid()
-local LOADER = 'getgenv().script_key="' .. tostring(KEY) .. '"; loadstring(game:HttpGet("' .. API .. '/script/selfbot.lua"))()'
 local ui = buildUI("Horloge Self Bot")
 local st, err = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
 if not st then
@@ -2550,7 +2549,7 @@ if not st then
     return
 end
 triggerExperience(ui, WHITE)
-local enabled, running, queued = st.enabled, false, false
+local enabled = st.enabled
 local function setStatus(t, c) ui.status.Text, ui.status.TextColor3 = t, c or GREY end
 local function setStats(s) ui.stats.Text = ("Servers scanned: %d  |  Brainrots shared: %d"):format(s.runs or 0, s.logged or 0) end
 local function refreshBtn()
@@ -2561,17 +2560,56 @@ end
 setStats(st)
 refreshBtn()
 
-TeleportService.TeleportInitFailed:Connect(function(_, result)
-    setStatus("Hop failed (" .. tostring(result) .. "), retrying...", GREY)
-end)
+local function snapshotSignature(list)
+    local parts = {}
+    for _, b in ipairs(list or {}) do
+        table.insert(parts, tostring(b.name or "") .. "|" .. tostring(b.mutation or "") .. "|" .. tostring(b.generation or ""))
+    end
+    table.sort(parts)
+    return table.concat(parts, ";")
+end
 
-local cycle
-cycle = function()
-    if running then return end
-    running = true
-    while enabled do
-        setStatus("Scanning server " .. string.sub(game.JobId, 1, 8) .. "...", WHITE)
-        local found, took = deepScan()
+local dirty = true
+local lastSig = ""
+local scanning = false
+local totalRuns = tonumber(st.runs) or 0
+local totalLogged = tonumber(st.logged) or 0
+
+local function markDirty()
+    if enabled then
+        dirty = true
+    end
+end
+
+local function hookServerChanges()
+    local plots = workspace:FindFirstChild("Plots")
+    if plots then
+        plots.DescendantAdded:Connect(markDirty)
+        plots.DescendantRemoving:Connect(markDirty)
+        plots.DescendantChanged:Connect(markDirty)
+    end
+    workspace.DescendantAdded:Connect(function(d)
+        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[d.Name]) then
+            markDirty()
+        end
+    end)
+    workspace.DescendantRemoving:Connect(function(d)
+        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[d.Name]) then
+            markDirty()
+        end
+    end)
+end
+pcall(hookServerChanges)
+
+local function runOnce(forceReport)
+    if not enabled or scanning then return end
+    scanning = true
+    dirty = false
+    setStatus("Scanning server " .. string.sub(game.JobId, 1, 8) .. "...", WHITE)
+    local found, took = deepScan()
+    local sig = snapshotSignature(found)
+    if forceReport or sig ~= lastSig then
+        lastSig = sig
         local r, e = call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found, selfbot = true})
         local anyShown = false
         for _, b in ipairs(found) do
@@ -2590,56 +2628,134 @@ cycle = function()
             playAlarm(false)
         end
         if r then
-            setStats(r)
-            setStatus(("%d brainrots scanned, %d shared in %.1fs -> hopping"):format(#found, r.inserted, took), WHITE)
+            totalRuns = tonumber(r.runs) or (totalRuns + 1)
+            totalLogged = tonumber(r.logged) or totalLogged
+            setStats({runs = totalRuns, logged = totalLogged})
+            setStatus(("%d brainrots scanned, %d shared in %.1fs (staying in server)"):format(#found, r.inserted or 0, took), WHITE)
         else
             setStatus("Report failed: " .. tostring(e), GREY)
         end
-        local s2 = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
-        if s2 then enabled = s2.enabled end
-        if not enabled then break end
-        if qot and not queued then queued = true; qot(LOADER) end
-        pcall(hop)
-        task.wait(6)
-        local s3 = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
-        if s3 then enabled = s3.enabled end
+    else
+        setStatus(("No change (%d brainrots) - staying in server"):format(#found), GREY)
     end
-    running = false
-    setStatus("Self bot stopped. Press START to run.", GREY)
-    refreshBtn()
+    scanning = false
 end
+
+task.spawn(function()
+    local first = true
+    while true do
+        if enabled then
+            if first or dirty then
+                runOnce(first)
+                first = false
+            end
+        end
+        task.wait(1.5)
+    end
+end)
 
 ui.button.MouseButton1Click:Connect(function()
     local r = call("POST", "/script/selfbot/set", {key = KEY, hwid = HWID, enabled = not enabled})
     if r then
         enabled = r.enabled
         refreshBtn()
-        if enabled then task.spawn(cycle) end
+        if enabled then
+            dirty = true
+            runOnce(true)
+        else
+            setStatus("Self bot stopped. Press START to run.", GREY)
+        end
     end
 end)
 
-if enabled then
-    task.spawn(cycle)
-else
+if not enabled then
     setStatus("Self bot stopped. Press START to run.", GREY)
 end
 '''
 
 BOT = COMMON + r'''
 local TOKEN = "__BOT_TOKEN__"
-local LOADER = 'loadstring(game:HttpGet("' .. API .. '/script/bot.lua?token=' .. TOKEN .. '"))()'
 local ui = buildUI("Horloge Bot")
-local queued = false
-TeleportService.TeleportInitFailed:Connect(function() ui.status.Text = "Hop failed, retrying..." end)
-while true do
-    ui.status.Text = "Scanning..."
-    local found, took = deepScan()
-    local r = call("POST", "/logs/ingest", {job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found}, {["X-Bot-Token"] = TOKEN})
-    ui.status.Text = ("%d scanned, %d shared in %.1fs -> hopping"):format(#found, r and r.inserted or 0, took)
-    if qot and not queued then queued = true; qot(LOADER) end
-    pcall(hop)
-    task.wait(6)
+
+local function snapshotSignature(list)
+    local parts = {}
+    for _, b in ipairs(list or {}) do
+        table.insert(parts, tostring(b.name or "") .. "|" .. tostring(b.mutation or "") .. "|" .. tostring(b.generation or ""))
+    end
+    table.sort(parts)
+    return table.concat(parts, ";")
 end
+
+local dirty = true
+local lastSig = ""
+local scanning = false
+local totalRuns = 0
+local totalShared = 0
+
+local function syncBotStats()
+    ui.stats.Text = ("Scans: %d  |  Brainrots shared: %d  |  Server: %s"):format(
+        totalRuns,
+        totalShared,
+        string.sub(tostring(game.JobId or ""), 1, 8)
+    )
+end
+syncBotStats()
+
+local function markDirty()
+    dirty = true
+end
+
+local function hookServerChanges()
+    local plots = workspace:FindFirstChild("Plots")
+    if plots then
+        plots.DescendantAdded:Connect(markDirty)
+        plots.DescendantRemoving:Connect(markDirty)
+        plots.DescendantChanged:Connect(markDirty)
+    end
+    workspace.DescendantAdded:Connect(function(d)
+        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[d.Name]) then
+            markDirty()
+        end
+    end)
+    workspace.DescendantRemoving:Connect(function(d)
+        if d.Name == "AnimalOverhead" or (ANIMALS and ANIMALS[d.Name]) then
+            markDirty()
+        end
+    end)
+end
+pcall(hookServerChanges)
+
+local function runBotScan(forceReport)
+    if scanning then return end
+    scanning = true
+    dirty = false
+    ui.status.Text = "Scanning (staying in server)..."
+    local found, took = deepScan()
+    totalRuns = totalRuns + 1
+    local sig = snapshotSignature(found)
+    if forceReport or sig ~= lastSig then
+        lastSig = sig
+        local r = call("POST", "/logs/ingest", {job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found}, {["X-Bot-Token"] = TOKEN})
+        local inserted = (r and tonumber(r.inserted)) or 0
+        totalShared = totalShared + inserted
+        syncBotStats()
+        ui.status.Text = ("%d scanned, %d shared in %.1fs (watching changes)"):format(#found, inserted, took)
+    else
+        syncBotStats()
+        ui.status.Text = ("No change (%d scanned) - watching changes"):format(#found)
+    end
+    scanning = false
+end
+
+task.spawn(function()
+    runBotScan(true)
+    while true do
+        if dirty then
+            runBotScan(false)
+        end
+        task.wait(1.5)
+    end
+end)
 '''
 
 
