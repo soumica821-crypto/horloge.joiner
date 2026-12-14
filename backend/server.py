@@ -47,6 +47,10 @@ DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
 DISCORD_PUBLIC_KEY = os.environ.get("DISCORD_PUBLIC_KEY", "").strip()
 DISCORD_LOGS_CLIENT_ID = os.environ.get("DISCORD_LOGS_CLIENT_ID", "").strip()
 
+DISCORD_CHANGELOG_CHANNEL_ID = os.environ.get(
+    "DISCORD_CHANGELOG_CHANNEL_ID", ""
+).strip()
+
 DISCORD_LOG_CHANNELS = {
     "promax": os.environ.get("DISCORD_PROMAX_CHANNEL", "").strip(),
     "midlight": os.environ.get("DISCORD_MIDLIGHT_CHANNEL", "").strip(),
