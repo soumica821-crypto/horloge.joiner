@@ -2117,31 +2117,7 @@ async def migrate_old_divisions():
     logger.info("Division migration completed")
 
 
-@app.on_event("startup")
-async def startup():
-    global discord_log_worker_task, expiration_worker_task
 
-    await migrate_old_divisions()
-
-    await db.users.create_index("id", unique=True)
-    await db.users.create_index("discord_id", unique=True)
-    await db.logs.create_index("created_at")
-    await db.slots.create_index("expires_at")
-    await db.giftcards.create_index("code", unique=True)
-    await db.oauth_states.create_index(
-        "expires_at",
-        expireAfterSeconds=0
-    )
-
-    try:
-        await register_check_balance_command()
-    except Exception:
-        logger.exception(
-            "Erreur lors de l'enregistrement de /check_balance"
-        )
-
-    discord_log_worker_task = asyncio.create_task(discord_log_worker())
-    expiration_worker_task = asyncio.create_task(expiration_worker())
 
 
 app.include_router(api)
