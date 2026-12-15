@@ -751,280 +751,124 @@ local function addRow(ui, text, color, btnText, onClick, name, image, playAlertO
     end
 end
 
--- =========================================================================
--- SCANNER BASES, OWNERS, SLOTS & BRAINROTS
--- =========================================================================
-
-local Packages = ReplicatedStorage:FindFirstChild("Packages")
-local Datas = ReplicatedStorage:FindFirstChild("Datas")
-local Synchronizer = nil
-pcall(function()
-    if Packages and Packages:FindFirstChild("Synchronizer") then
-        Synchronizer = require(Packages:FindFirstChild("Synchronizer"))
-    end
-end)
-
-local AnimalsData, MutationsData, TraitsData = {}, {}, {}
-pcall(function()
-    if Datas then
-        if Datas:FindFirstChild("Animals") then AnimalsData = require(Datas:FindFirstChild("Animals")) end
-        if Datas:FindFirstChild("Mutations") then MutationsData = require(Datas:FindFirstChild("Mutations")) end
-        if Datas:FindFirstChild("Traits") then TraitsData = require(Datas:FindFirstChild("Traits")) end
-    end
-end)
-
-local allAnimalsCache = {}
-local lastAnimalData = {}
-local basesSnapshot = {}
-local emptyBasesSnapshot = {}
-
-local function _getPlotData(plotName)
-    if not Synchronizer or not plotName then return nil end
-    local ok, data = pcall(function()
-        local prev = getthreadidentity and getthreadidentity() or nil
-        if setthreadidentity then setthreadidentity(8) end
-        local result = Synchronizer:GetTableFromChannel(plotName)
-        if prev and setthreadidentity then pcall(setthreadidentity, prev) end
-        return result
-    end)
-    if ok and type(data) == "table" then return data end
-    return nil
+local function txt(o)
+    if not o or not (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) then return nil end
+    local ok, t = pcall(function() return o.ContentText end)
+    if ok and t and t ~= "" then return t end
+    return o.Text
 end
 
-local function resolveOwnerInfo(plot, pd)
-    local ownerRaw = pd and pd.Owner or nil
-    local ownerName = ""
-    local ownerPlayer = nil
-    local isMine = false
+local ANIMALS = {}
+pcall(function()
+    for _, a in ipairs(ReplicatedStorage.Models.Animals:GetChildren()) do ANIMALS[a.Name] = true end
+end)
 
-    if ownerRaw then
-        if typeof(ownerRaw) == "Instance" then
-            ownerName = ownerRaw.Name
-            ownerPlayer = ownerRaw:IsA("Player") and ownerRaw or Players:FindFirstChild(ownerRaw.Name)
-            isMine = (ownerRaw == LP)
-        elseif type(ownerRaw) == "string" then
-            ownerName = ownerRaw
-            ownerPlayer = Players:FindFirstChild(ownerRaw)
-            isMine = (ownerRaw == LP.Name)
+local BASE_CONTAINERS = {"Plots", "Bases", "Tycoons", "PlotFolder", "BasesFolder", "PlayerBases"}
+
+local function getBaseContainers()
+    local roots = {}
+    local seenRoots = {}
+    local function addRoot(r)
+        if r and not seenRoots[r] then
+            seenRoots[r] = true
+            table.insert(roots, r)
         end
     end
+    for _, name in ipairs(BASE_CONTAINERS) do
+        addRoot(workspace:FindFirstChild(name))
+    end
+    for _, child in ipairs(workspace:GetChildren()) do
+        local low = string.lower(child.Name)
+        if string.find(low, "plot", 1, true) or string.find(low, "base", 1, true) or string.find(low, "tycoon", 1, true) then
+            addRoot(child)
+        end
+    end
+    return roots
+end
 
-    if (not ownerName or ownerName == "") and plot then
-        local sign = plot:FindFirstChild("PlotSign")
-        local textLabel = sign
-            and sign:FindFirstChild("SurfaceGui")
-            and sign.SurfaceGui:FindFirstChild("Frame")
-            and sign.SurfaceGui.Frame:FindFirstChild("TextLabel")
-        if textLabel then
-            local baseText = tostring(textLabel.Text or "")
-            local nickname = baseText:match("^(.-)'") or baseText
-            nickname = nickname:gsub("^%s+", ""):gsub("%s+$", "")
-            if nickname ~= "" and nickname ~= "Empty Base" then
-                ownerName = nickname
-                for _, p in ipairs(Players:GetPlayers()) do
-                    if p.DisplayName == nickname or p.Name == nickname then
-                        ownerPlayer = p
-                        ownerName = p.Name
-                        if p == LP then isMine = true end
-                        break
+local function readGuiBlock(root)
+    local name = nil
+    local mut = "Normal"
+    local gen = ""
+
+    local dn = root:FindFirstChild("DisplayName", true)
+    local candName = dn and txt(dn)
+    if candName and candName ~= "" and candName ~= "DisplayName" then
+        name = candName
+    end
+
+    local m = root:FindFirstChild("Mutation", true)
+    local candMut = m and ((m:IsA("GuiObject") and m.Visible) or not m:IsA("GuiObject")) and txt(m)
+    if candMut and candMut ~= "" and candMut ~= "Mutation" then
+        mut = candMut
+    end
+
+    for _, d in ipairs(root:GetDescendants()) do
+        local t = txt(d)
+        if t and t ~= "" then
+            if gen == "" and string.find(t, "/s", 1, true) then
+                gen = t
+            elseif not name and d:IsA("TextLabel") then
+                local low = string.lower(d.Name)
+                if string.find(low, "name", 1, true) or string.find(low, "title", 1, true) or string.find(low, "brainrot", 1, true) or string.find(low, "animal", 1, true) then
+                    if not string.find(t, "/s", 1, true) and not string.find(t, "$", 1, true) then
+                        name = t
                     end
                 end
             end
         end
     end
 
-    return {
-        name = ownerName,
-        player = ownerPlayer,
-        isMine = isMine
-    }
-end
-
-local _numSuffixes = {"","K","M","B","T","Qa","Qi","Sx","Sp","Oc","No","Dc","Ud","Dd","Td","Qad","Qid","Sxd","Spd","Ocd","Nod","Vg","Uvg","Dvg","Tvg"}
-local function numToString(n, decimals)
-    decimals = decimals or 1
-    local abs = math.abs(n)
-    local mag = math.max(1, abs)
-    local tier = math.floor(math.log(mag, 1000))
-    local suffix = _numSuffixes[tier + 1] or ("e+" .. tier)
-    local scaled = n * (10 ^ decimals / 1000 ^ tier)
-    local floored = math.floor(scaled) / 10 ^ decimals
-    return (("%." .. decimals .. "f"):format(floored)):gsub("%.?0+$", "") .. suffix
-end
-
-local function calcGeneration(animalName, mutation, traits)
-    local entry = AnimalsData and AnimalsData[animalName]
-    if not entry then return 0 end
-    local base = entry.Generation or ((entry.Price or 0) * 0.1)
-    local mult = 1
-    if mutation and mutation ~= "None" and MutationsData then
-        local m = MutationsData[mutation]
-        if m and m.Modifier then mult = mult + m.Modifier end
+    if name then
+        return {name = name, mutation = mut, generation = gen}
     end
-    local sleepy = false
-    if type(traits) == "table" then
-        for _, t in ipairs(traits) do
-            if t == "Sleepy" then
-                sleepy = true
-            elseif TraitsData then
-                local te = TraitsData[t]
-                if te and te.MultiplierModifier then mult = mult + te.MultiplierModifier end
-            end
-        end
-    end
-    local r = math.round(base * mult)
-    if sleepy then r = math.round(r * 0.5) end
-    return r
-end
-
-local function getAnimalHash(al)
-    if not al then return "" end
-    local h = ""
-    for slot, d in pairs(al) do
-        if type(d) == "table" then
-            h = h .. tostring(slot) .. tostring(d.Index) .. tostring(d.Mutation)
-        end
-    end
-    return h
-end
-
-local _NB_POSITIONS = {
-    Vector3.new(-342.439, 10.399, 113.107),
-    Vector3.new(-342.439, 10.465,   6.107),
-    Vector3.new(-476.752, 10.465, 114.107),
-    Vector3.new(-476.752, 10.465,   7.107),
-    Vector3.new(-342.440, 10.464, 220.107),
-    Vector3.new(-476.752, 10.465, 221.107),
-    Vector3.new(-342.439, 10.465,-100.893),
-    Vector3.new(-476.752, 10.465, -99.893),
-}
-local _NB_TOL = 6
-local _NB_EMPTY = "Empty Base"
-
-local function _nbBaseIndex(model)
-    if not model then return nil end
-    local ok, cf = pcall(function() return model:GetBoundingBox() end)
-    if not ok then return nil end
-    local p, bestI, bestD = cf.Position, nil, nil
-    for i, bp in ipairs(_NB_POSITIONS) do
-        local dx, dz = p.X - bp.X, p.Z - bp.Z
-        local d = math.sqrt(dx * dx + dz * dz)
-        if not bestD or d < bestD then bestI, bestD = i, d end
-    end
-    return (bestD and bestD <= _NB_TOL) and bestI or nil
-end
-
-local function _nbIsEmpty(label)
-    if not label then return false end
-    return (tostring(label.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")) == _NB_EMPTY
-end
-
-local function scanBasesAndOwners()
-    local plotsFolder = workspace:FindFirstChild("Plots")
-    if not plotsFolder then
-        basesSnapshot = {}
-        emptyBasesSnapshot = {}
-        allAnimalsCache = {}
-        return {}, {}
-    end
-
-    local newBases = {}
-    local newEmpty = {}
-    local newAnimals = {}
-
-    for _, plot in ipairs(plotsFolder:GetChildren()) do
-        local pd = _getPlotData(plot.Name)
-        local ownerInfo = resolveOwnerInfo(plot, pd)
-
-        local sign = plot:FindFirstChild("PlotSign")
-        local signModel = sign and sign:FindFirstChild("Model")
-        local signGui = sign and sign:FindFirstChild("SurfaceGui")
-        local signFrame = signGui and signGui:FindFirstChild("Frame")
-        local signLabel = signFrame and signFrame:FindFirstChild("TextLabel")
-        local isEmpty = signLabel and _nbIsEmpty(signLabel) or false
-        local baseIndex = signModel and _nbBaseIndex(signModel) or nil
-
-        local baseEntry = {
-            plot = plot.Name,
-            owner = ownerInfo.name,
-            ownerPlayer = ownerInfo.player,
-            isMine = ownerInfo.isMine,
-            isEmpty = isEmpty,
-            baseIndex = baseIndex,
-            animals = {}
-        }
-
-        if isEmpty then
-            table.insert(newEmpty, baseEntry)
-        end
-
-        local al = pd and pd.AnimalList
-        if type(al) == "table" then
-            local hash = getAnimalHash(al)
-            lastAnimalData[plot.Name] = hash
-            for slot, ad in pairs(al) do
-                if type(ad) == "table" and ad.Index then
-                    local aName = ad.Index
-                    local aInfo = AnimalsData and AnimalsData[aName]
-                    local mut = ad.Mutation or "None"
-                    if mut == "Yin Yang" then mut = "YinYang" end
-                    local gv = calcGeneration(aName, ad.Mutation, ad.Traits)
-                    local entry = {
-                        name = (aInfo and aInfo.DisplayName) or aName,
-                        mutation = (mut == "None") and "Normal" or mut,
-                        generation = gv > 0 and ("$" .. numToString(gv) .. "/s") or "",
-                        genValue = gv,
-                        owner = ownerInfo.name,
-                        isMine = ownerInfo.isMine,
-                        plot = plot.Name,
-                        slot = tostring(slot),
-                        uid = plot.Name .. "_" .. tostring(slot)
-                    }
-                    table.insert(baseEntry.animals, entry)
-                    table.insert(newAnimals, entry)
-                end
-            end
-        end
-
-        table.insert(newBases, baseEntry)
-    end
-
-    table.sort(newAnimals, function(a, b) return (a.genValue or 0) > (b.genValue or 0) end)
-    basesSnapshot = newBases
-    emptyBasesSnapshot = newEmpty
-    allAnimalsCache = newAnimals
-    return newBases, newEmpty
-end
-
-local function getStealingPlayers()
-    local active = {}
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LP and plr:GetAttribute("Stealing") then
-            table.insert(active, {
-                player = plr,
-                item = tostring(plr:GetAttribute("StealingIndex") or "Unknown")
-            })
-        end
-    end
-    return active
+    return nil
 end
 
 local function scan()
-    scanBasesAndOwners()
     local found, seen = {}, {}
-    for _, a in ipairs(allAnimalsCache) do
-        if not a.isMine and not seen[a.uid] then
-            seen[a.uid] = true
-            table.insert(found, {
-                name = a.name,
-                mutation = a.mutation,
-                generation = a.generation,
-                owner = a.owner,
-                plot = a.plot,
-                slot = a.slot
-            })
+    local function push(key, d)
+        if d and not seen[key] then
+            seen[key] = true
+            table.insert(found, d)
         end
     end
+
+    local baseRoots = getBaseContainers()
+
+    for _, root in ipairs(baseRoots) do
+        for _, base in ipairs(root:GetChildren()) do
+            local pods = base:FindFirstChild("AnimalPodiums") or base:FindFirstChild("Podiums") or base:FindFirstChild("Slots") or base:FindFirstChild("Stands")
+            if pods then
+                for _, pod in ipairs(pods:GetChildren()) do
+                    local guiData = readGuiBlock(pod)
+                    if guiData then push(pod, guiData) end
+                end
+            end
+
+            for _, d in ipairs(base:GetDescendants()) do
+                if (d:IsA("BillboardGui") or d:IsA("SurfaceGui")) and (string.find(string.lower(d.Name), "animal", 1, true) or string.find(string.lower(d.Name), "brainrot", 1, true) or string.find(string.lower(d.Name), "podium", 1, true) or string.find(string.lower(d.Name), "slot", 1, true)) then
+                    push(d, readGuiBlock(d))
+                elseif next(ANIMALS) and (d:IsA("Model") or d:IsA("BasePart")) and ANIMALS[d.Name] then
+                    local gen = tostring(d:GetAttribute("Generation") or d:GetAttribute("Gen") or d:GetAttribute("Income") or "")
+                    push(d, {name = d.Name, mutation = tostring(d:GetAttribute("Mutation") or "Normal"), generation = gen})
+                end
+            end
+        end
+    end
+
+    if #found == 0 and next(ANIMALS) then
+        local searchTargets = (#baseRoots > 0) and baseRoots or {workspace}
+        for _, root in ipairs(searchTargets) do
+            for _, d in ipairs(root:GetDescendants()) do
+                if (d:IsA("Model") or d:IsA("BasePart")) and ANIMALS[d.Name] then
+                    local gen = tostring(d:GetAttribute("Generation") or d:GetAttribute("Gen") or d:GetAttribute("Income") or "")
+                    push(d, {name = d.Name, mutation = tostring(d:GetAttribute("Mutation") or "Normal"), generation = gen})
+                end
+            end
+        end
+    end
+
     return found
 end
 
@@ -1038,3 +882,178 @@ local function deepScan()
     return all, tick() - t0
 end
 '''
+
+CLIENT = COMMON + r'''
+local KEY = (getgenv and getgenv().script_key) or script_key
+local HWID = getHwid()
+local seen = {}
+local ui = buildUI("Horloge Joiner", function()
+    seen = {}
+end)
+
+local auth, err = call("POST", "/script/auth", {key = KEY, hwid = HWID})
+if not auth then
+    ui.button.Text = "Get a slot on the website"
+    handleAuthError(ui, err)
+    return
+end
+triggerExperience(ui, WHITE)
+local autoJoin = auth.auto_join
+ui.status.Text, ui.status.TextColor3 = "Connected as " .. auth.username .. " - waiting for logs...", WHITE
+ui.stats.Text = "Divisions: " .. table.concat(auth.divisions, ", ")
+
+local function refreshBtn()
+    ui.button.Text = autoJoin and "AUTO JOIN: ON" or "AUTO JOIN: OFF"
+    ui.button.BackgroundColor3 = autoJoin and WHITE or BTN_DARK
+    ui.button.TextColor3 = autoJoin and BG_DARK or WHITE
+end
+refreshBtn()
+ui.button.MouseButton1Click:Connect(function()
+    local r = call("POST", "/script/settings", {key = KEY, hwid = HWID, auto_join = not autoJoin})
+    if r then autoJoin = r.auto_join; refreshBtn() end
+end)
+
+local joiningUntil = 0
+local function join(log)
+    if tick() < joiningUntil then return end
+    joiningUntil = tick() + 8
+    ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), WHITE
+    launchTarget(log.place_id, log.job_id)
+end
+TeleportService.TeleportInitFailed:Connect(function(_, result)
+    joiningUntil = 0
+    ui.status.Text, ui.status.TextColor3 = "Join failed (" .. tostring(result) .. ") - waiting next log", GREY
+end)
+
+if auth.self_bot then
+    task.spawn(function()
+        local found = scan()
+        if #found > 0 then call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found}) end
+    end)
+end
+
+local TIER_COLORS = {
+    og = Color3.fromRGB(255, 255, 255),
+    peak = Color3.fromRGB(230, 230, 235),
+    high = Color3.fromRGB(195, 195, 205),
+    mid = Color3.fromRGB(160, 160, 170)
+}
+local since = auth.server_time
+while true do
+    local data = call("POST", "/script/poll", {key = KEY, hwid = HWID, since = since})
+    if data then
+        since = data.server_time
+        local best
+        for _, log in ipairs(data.logs) do
+            if not seen[log.id] and log.job_id ~= game.JobId then
+                seen[log.id] = true
+                addRow(
+                    ui,
+                    ("%s [%s] %s"):format(log.name, log.mutation, log.value_text),
+                    TIER_COLORS[log.tier] or WHITE,
+                    "JOIN",
+                    function() joiningUntil = 0; join(log) end,
+                    log.name,
+                    log.image,
+                    true
+                )
+                if not best then best = log end
+            end
+        end
+        if best and autoJoin then join(best) end
+    end
+    task.wait(1)
+end
+'''
+
+OWNER_SELFBOT = COMMON + r'''
+local KEY = (getgenv and getgenv().script_key) or script_key
+local HWID = getHwid()
+local ui = buildUI("Horloge Self Bot")
+local st, err = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
+if not st then
+    handleAuthError(ui, err)
+    return
+end
+triggerExperience(ui, WHITE)
+local enabled, running = st.enabled, false
+local function setStatus(t, c) ui.status.Text, ui.status.TextColor3 = t, c or GREY end
+local function setStats(s) ui.stats.Text = ("Servers scanned: %d  |  Brainrots shared: %d"):format(s.runs or 0, s.logged or 0) end
+local function refreshBtn()
+    ui.button.Text = enabled and "STOP SELF BOT" or "START SELF BOT"
+    ui.button.BackgroundColor3 = enabled and BTN_DARK or WHITE
+    ui.button.TextColor3 = enabled and WHITE or BG_DARK
+end
+setStats(st)
+refreshBtn()
+
+local cycle
+cycle = function()
+    if running then return end
+    running = true
+    while enabled do
+        local tickStart = tick()
+        setStatus("Scanning server " .. string.sub(game.JobId, 1, 8) .. "...", WHITE)
+        local found, took = deepScan()
+        local r, e = call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found, selfbot = true})
+        for _, b in ipairs(found) do
+            addRow(ui, ("%s [%s] %s"):format(b.name, b.mutation, b.generation), WHITE, nil, nil, b.name, nil, #found > 0)
+        end
+        if r then
+            setStats(r)
+            setStatus(("%d brainrots scanned, %d shared in %.1fs (1s loop)"):format(#found, r.inserted, took), WHITE)
+        else
+            setStatus("Report failed: " .. tostring(e), GREY)
+        end
+        local s2 = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
+        if s2 then enabled = s2.enabled end
+        if not enabled then break end
+        local elapsed = tick() - tickStart
+        if elapsed < 1 then
+            task.wait(1 - elapsed)
+        else
+            task.wait(1)
+        end
+    end
+    running = false
+    setStatus("Self bot stopped. Press START to run.", GREY)
+    refreshBtn()
+end
+
+ui.button.MouseButton1Click:Connect(function()
+    local r = call("POST", "/script/selfbot/set", {key = KEY, hwid = HWID, enabled = not enabled})
+    if r then
+        enabled = r.enabled
+        refreshBtn()
+        if enabled then task.spawn(cycle) end
+    end
+end)
+
+if enabled then
+    task.spawn(cycle)
+else
+    setStatus("Self bot stopped. Press START to run.", GREY)
+end
+'''
+
+BOT = COMMON + r'''
+local TOKEN = "__BOT_TOKEN__"
+local ui = buildUI("Horloge Bot")
+while true do
+    local tickStart = tick()
+    ui.status.Text = "Scanning..."
+    local found, took = deepScan()
+    local r = call("POST", "/logs/ingest", {job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found}, {["X-Bot-Token"] = TOKEN})
+    ui.status.Text = ("%d scanned, %d shared in %.1fs (1s loop)"):format(#found, r and r.inserted or 0, took)
+    local elapsed = tick() - tickStart
+    if elapsed < 1 then
+        task.wait(1 - elapsed)
+    else
+        task.wait(1)
+    end
+end
+'''
+
+
+def render(template: str, api: str, bot_token: str = "") -> str:
+    return template.replace("__API__", api).replace("__BOT_TOKEN__", bot_token)
