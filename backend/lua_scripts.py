@@ -751,168 +751,306 @@ local function addRow(ui, text, color, btnText, onClick, name, image, playAlertO
     end
 end
 
-local function txt(o)
-    if not o or not (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) then return nil end
-    local ok, t = pcall(function() return o.ContentText end)
-    if ok and t and t ~= "" then return t end
-    return o.Text
+-- =========================================================================
+-- SCANNER BASÉ SUR SYNCHRONIZER + GC + ANIMALPODIUMS (SANS OVERHEAD)
+-- =========================================================================
+local MPS_SUFFIX = { K = 1e3, M = 1e6, B = 1e9, T = 1e12, Q = 1e15 }
+local BLOCKING_MACHINES = { Fuse = true, Duel = true, Trade = true, Crafting = true }
+
+local _syncCached = nil
+local _gcChannels = nil
+local _gcLastScan = 0
+
+local function getSynchronizer()
+    if _syncCached then return _syncCached end
+    local ok, mod = pcall(function()
+        local pkgs = ReplicatedStorage:FindFirstChild("Packages")
+        local syncInst = pkgs and pkgs:FindFirstChild("Synchronizer")
+        if not syncInst then return nil end
+        return require(syncInst)
+    end)
+    if ok and type(mod) == "table" then
+        _syncCached = mod
+        return mod
+    end
+    return nil
 end
 
-local ANIMALS = {}
-pcall(function()
-    local models = ReplicatedStorage:FindFirstChild("Models")
-    local animalsFolder = models and models:FindFirstChild("Animals")
-    if animalsFolder then
-        for _, a in ipairs(animalsFolder:GetChildren()) do
-            ANIMALS[string.lower(a.Name)] = a.Name
+local function readChannelKey(channel, key)
+    if type(channel) ~= "table" then return nil end
+    local ok, val = pcall(function()
+        local ct = rawget(channel, "CacheTable")
+        if type(ct) == "table" and rawget(ct, key) ~= nil then
+            return rawget(ct, key)
+        end
+        local d = rawget(channel, "Data")
+        if type(d) == "table" and rawget(d, key) ~= nil then
+            return rawget(d, key)
+        end
+        return rawget(channel, key)
+    end)
+    return ok and val or nil
+end
+
+local function scanGcChannels(plotNames)
+    if type(getgc) ~= "function" then return nil end
+    local found = {}
+    local ok, gcList = pcall(function()
+        if type(filtergc) == "function" then
+            return filtergc("table", { Keys = { "CacheTable" } }, true)
+        end
+        return getgc(true)
+    end)
+    if not ok or type(gcList) ~= "table" then return nil end
+
+    for _, item in ipairs(gcList) do
+        if type(item) == "table" then
+            local ct = rawget(item, "CacheTable")
+            if type(ct) == "table" then
+                for k, v in pairs(ct) do
+                    if type(k) == "string" and plotNames[k] and type(v) == "table" then
+                        found[k] = v
+                    elseif type(v) == "table" and type(v.Name) == "string" and plotNames[v.Name] then
+                        found[v.Name] = v
+                    end
+                end
+            end
         end
     end
-end)
+    return next(found) and found or nil
+end
 
-local function getBaseContainers()
-    local containers = {}
-    local seen = {}
-    local function addC(obj)
-        if obj and not seen[obj] then
-            seen[obj] = true
-            table.insert(containers, obj)
+local function getAllChannels(plotsFolder)
+    local sync = getSynchronizer()
+    if sync and type(sync.GetAllChannels) == "function" then
+        local ok, chans = pcall(function() return sync:GetAllChannels() end)
+        if ok and type(chans) == "table" and next(chans) then
+            return chans
         end
     end
 
-    local candidateNames = {"Plots", "Bases", "Base", "Plot", "Slots", "Tycoons", "Tycoon"}
-    for _, n in ipairs(candidateNames) do
-        local folder = workspace:FindFirstChild(n)
-        if folder then
-            addC(folder)
-            for _, child in ipairs(folder:GetChildren()) do
-                addC(child)
+    local plotNames = {}
+    for _, p in ipairs(plotsFolder:GetChildren()) do
+        plotNames[p.Name] = true
+    end
+
+    local now = tick()
+    if not _gcChannels or (now - _gcLastScan) >= 1.5 then
+        _gcLastScan = now
+        local scanned = scanGcChannels(plotNames)
+        if scanned then
+            _gcChannels = scanned
+        end
+    end
+    return _gcChannels or {}
+end
+
+local function resolveChannelForPlot(plot, channels)
+    if type(channels) == "table" then
+        local direct = rawget(channels, plot.Name)
+        if type(direct) == "table" then
+            return direct
+        end
+        for _, ch in pairs(channels) do
+            if type(ch) == "table" then
+                local pObj = rawget(ch, "Plot") or rawget(ch, "Base")
+                if pObj == plot or rawget(ch, "Name") == plot.Name then
+                    return ch
+                end
             end
         end
     end
 
-    for _, child in ipairs(workspace:GetChildren()) do
-        local low = string.lower(child.Name)
-        if string.find(low, "plot", 1, true) or string.find(low, "base", 1, true) or string.find(low, "tycoon", 1, true) then
-            addC(child)
+    local sync = getSynchronizer()
+    if sync and type(sync.Get) == "function" then
+        local ok, ch = pcall(function() return sync:Get(plot.Name) end)
+        if ok and type(ch) == "table" then
+            return ch
         end
     end
-
-    return containers
+    return nil
 end
 
-local function cleanLabel(s)
-    if type(s) ~= "string" then return "" end
-    return s:gsub("^%s+", ""):gsub("%s+$", "")
+local function isOwnBase(owner)
+    if not owner or not LP then return false end
+    if typeof(owner) == "Instance" and owner:IsA("Player") then
+        return owner.UserId == LP.UserId
+    elseif type(owner) == "number" then
+        return owner == LP.UserId
+    elseif type(owner) == "table" and owner.UserId then
+        return tonumber(owner.UserId) == LP.UserId
+    elseif type(owner) == "string" then
+        local lo = string.lower(owner)
+        return lo == string.lower(LP.Name) or lo == string.lower(LP.DisplayName or "")
+    end
+    return false
 end
 
-local function readOverhead(ov)
-    if not ov then return nil end
-    local nameObj = ov:FindFirstChild("DisplayName", true)
-        or ov:FindFirstChild("AnimalName", true)
-        or ov:FindFirstChild("Title", true)
-        or ov:FindFirstChild("NameLabel", true)
-    local name = cleanLabel(txt(nameObj))
-    if name == "" or string.lower(name) == "displayname" or string.lower(name) == "animalname" or string.lower(name) == "label" then
-        for _, d in ipairs(ov:GetDescendants()) do
-            local t = cleanLabel(txt(d))
-            if t ~= "" and not string.find(t, "/s", 1, true) and string.lower(t) ~= "mutation" and string.lower(t) ~= "normal" then
-                name = t
-                break
+local function isOwnerPresent(owner)
+    if not owner then return false end
+    if typeof(owner) == "Instance" and owner:IsA("Player") then
+        return owner.Parent == Players
+    elseif type(owner) == "number" then
+        return Players:GetPlayerByUserId(owner) ~= nil
+    elseif type(owner) == "table" and owner.UserId then
+        return Players:GetPlayerByUserId(tonumber(owner.UserId)) ~= nil
+    elseif type(owner) == "string" then
+        if Players:FindFirstChild(owner) then return true end
+        local lo = string.lower(owner)
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if string.lower(plr.Name) == lo or string.lower(plr.DisplayName or "") == lo then
+                return true
             end
         end
     end
-    if not name or name == "" then return nil end
-
-    local m = ov:FindFirstChild("Mutation", true)
-    local mut = (m and (m:IsA("GuiObject") and m.Visible or true) and cleanLabel(txt(m))) or ""
-    if mut == "" or string.lower(mut) == "mutation" then
-        mut = tostring(ov:GetAttribute("Mutation") or "Normal")
-    end
-    if cleanLabel(mut) == "" then mut = "Normal" end
-
-    local gen = ""
-    for _, l in ipairs(ov:GetDescendants()) do
-        local t = cleanLabel(txt(l))
-        if t ~= "" and (string.find(t, "/s", 1, true) or string.find(string.lower(t), "per sec", 1, true) or string.find(string.lower(t), "/sec", 1, true)) then
-            gen = t
-            break
-        end
-    end
-    if gen == "" then
-        local attrGen = ov:GetAttribute("Generation") or ov:GetAttribute("Rate") or ov:GetAttribute("Income")
-        if attrGen ~= nil and tostring(attrGen) ~= "" then
-            gen = tostring(attrGen)
-        end
-    end
-
-    return {name = name, mutation = mut, generation = gen}
+    return false
 end
 
-local function readFromModelOrPart(inst)
-    if not inst then return nil end
-    local lowName = string.lower(inst.Name)
-    local matchedName = ANIMALS[lowName]
-    local attrName = inst:GetAttribute("Animal") or inst:GetAttribute("Brainrot") or inst:GetAttribute("AnimalName") or inst:GetAttribute("DisplayName")
-    local name = cleanLabel(tostring(attrName or matchedName or ""))
-    if name == "" then return nil end
+local function isBlockedByMachine(animalData)
+    local m = type(animalData) == "table" and animalData.Machine
+    return type(m) == "table" and BLOCKING_MACHINES[m.Type] == true
+end
 
-    local mut = cleanLabel(tostring(inst:GetAttribute("Mutation") or inst:GetAttribute("Mut") or "Normal"))
-    if mut == "" then mut = "Normal" end
+local function formatRate(num)
+    if type(num) ~= "number" or num <= 0 then
+        return "0/s"
+    end
+    if num >= 1e15 then return string.format("%.2fQ/s", num / 1e15) end
+    if num >= 1e12 then return string.format("%.2fT/s", num / 1e12) end
+    if num >= 1e9  then return string.format("%.2fB/s", num / 1e9) end
+    if num >= 1e6  then return string.format("%.2fM/s", num / 1e6) end
+    if num >= 1e3  then return string.format("%.1fK/s", num / 1e3) end
+    return tostring(math.floor(num)) .. "/s"
+end
 
-    local gen = cleanLabel(tostring(inst:GetAttribute("Generation") or inst:GetAttribute("Rate") or inst:GetAttribute("Income") or ""))
-    if gen == "" then
-        for _, d in ipairs(inst:GetDescendants()) do
-            local t = cleanLabel(txt(d))
-            if t ~= "" and (string.find(t, "/s", 1, true) or string.find(string.lower(t), "per sec", 1, true)) then
-                gen = t
-                break
+local function parseWorldMPS(plot, slot)
+    local podiums = plot and plot:FindFirstChild("AnimalPodiums")
+    local podium = podiums and podiums:FindFirstChild(tostring(slot))
+    if not podium then return 0, "" end
+
+    local bestNum = 0
+    local bestRaw = ""
+
+    local function walk(node)
+        for _, child in ipairs(node:GetChildren()) do
+            if child:IsA("TextLabel") or child:IsA("TextButton") then
+                local raw = tostring(child.Text or "")
+                local numStr, suf = string.match(raw, "%$%s*([%d%.]+)%s*([KMBTQ]?)%s*/s")
+                if not numStr then
+                    numStr, suf = string.match(raw, "([%d%.]+)%s*([KMBTQ]?)%s*/s")
+                end
+                local n = tonumber(numStr)
+                if n then
+                    local total = n * (MPS_SUFFIX[string.upper(suf or "")] or 1)
+                    if total > bestNum then
+                        bestNum = total
+                        bestRaw = raw:gsub("^%s+", ""):gsub("%s+$", "")
+                    end
+                end
             end
+            walk(child)
         end
     end
 
-    return {name = name, mutation = mut, generation = gen}
+    walk(podium)
+    return bestNum, bestRaw
+end
+
+local function getPetModelFromPodium(plot, slot)
+    local podiums = plot and plot:FindFirstChild("AnimalPodiums")
+    local podium = podiums and podiums:FindFirstChild(tostring(slot))
+    if not podium then return nil end
+
+    local ignored = { Claim = true, Base = true, Decorations = true }
+    local function findModel(parent)
+        for _, child in ipairs(parent:GetChildren()) do
+            if child:IsA("Model") and not ignored[child.Name] and child:FindFirstChildWhichIsA("MeshPart", true) then
+                return child
+            end
+            local found = findModel(child)
+            if found then return found end
+        end
+        return nil
+    end
+
+    return findModel(podium) or podium
+end
+
+local function resolveMutationText(animalData)
+    if type(animalData) ~= "table" then return "Normal" end
+    local mut = animalData.Mutation or animalData.Mut
+    if type(mut) == "table" then
+        mut = mut.Name or mut.Type or mut.Id
+    end
+    local s = tostring(mut or "Normal"):gsub("^%s+", ""):gsub("%s+$", "")
+    return s ~= "" and s or "Normal"
+end
+
+local function resolveAnimalName(animalData, modelInst)
+    if type(animalData) == "table" and animalData.Index and tostring(animalData.Index) ~= "" then
+        return tostring(animalData.Index)
+    end
+    if modelInst and modelInst:IsA("Model") and modelInst.Name ~= "" then
+        return tostring(modelInst.Name)
+    end
+    return ""
 end
 
 local function scan()
     local found, seen = {}, {}
-    local function push(key, d)
-        if d and d.name and d.name ~= "" and not seen[key] then
-            seen[key] = true
-            table.insert(found, d)
-        end
-    end
+    local plotsFolder = workspace:FindFirstChild("Plots")
+    if not plotsFolder then return found end
 
-    local baseContainers = getBaseContainers()
+    local channels = getAllChannels(plotsFolder)
 
-    -- 1. Scan podiums / bases / overheads inside all base containers
-    for _, container in ipairs(baseContainers) do
-        for _, d in ipairs(container:GetDescendants()) do
-            if d.Name == "AnimalOverhead" or d.Name == "Overhead" or d.Name == "BrainrotOverhead" then
-                push(d, readOverhead(d))
-            elseif d:IsA("BillboardGui") or d:IsA("SurfaceGui") then
-                local low = string.lower(d.Name)
-                if string.find(low, "animal", 1, true) or string.find(low, "brainrot", 1, true) or string.find(low, "podium", 1, true) or string.find(low, "slot", 1, true) then
-                    push(d, readOverhead(d))
+    for _, plot in ipairs(plotsFolder:GetChildren()) do
+        local channel = resolveChannelForPlot(plot, channels)
+        if channel then
+            local owner = readChannelKey(channel, "Owner")
+            if not isOwnBase(owner) and isOwnerPresent(owner) then
+                local animalList = readChannelKey(channel, "AnimalList")
+                if type(animalList) == "table" then
+                    for slot, animalData in pairs(animalList) do
+                        if type(animalData) == "table" and not isBlockedByMachine(animalData) then
+                            local slotKey = plot.Name .. "_" .. tostring(slot)
+                            if not seen[slotKey] then
+                                local modelInst = getPetModelFromPodium(plot, slot)
+                                local name = resolveAnimalName(animalData, modelInst)
+                                if name ~= "" then
+                                    seen[slotKey] = true
+                                    local mut = resolveMutationText(animalData)
+                                    local genNum, rawRate = parseWorldMPS(plot, slot)
+
+                                    if genNum <= 0 and type(animalData.Generation) == "number" then
+                                        genNum = animalData.Generation
+                                    elseif genNum <= 0 and type(animalData.Rate) == "number" then
+                                        genNum = animalData.Rate
+                                    end
+
+                                    local genText = (rawRate ~= "" and rawRate) or formatRate(genNum)
+                                    table.insert(found, {
+                                        name = name,
+                                        mutation = mut,
+                                        generation = genText,
+                                        mps = genNum,
+                                        plot = plot.Name,
+                                        slot = tostring(slot)
+                                    })
+                                end
+                            end
+                        end
+                    end
                 end
             end
-
-            if (d:IsA("Model") or d:IsA("BasePart") or d:IsA("Folder")) then
-                local mData = readFromModelOrPart(d)
-                if mData then
-                    push(d, mData)
-                end
-            end
         end
     end
 
-    -- 2. Fallback global scan across workspace for overheads & animal models
-    for _, d in ipairs(workspace:GetDescendants()) do
-        if d.Name == "AnimalOverhead" then
-            push(d, readOverhead(d))
-        elseif next(ANIMALS) and (d:IsA("Model") or d:IsA("BasePart")) and ANIMALS[string.lower(d.Name)] then
-            push(d, readFromModelOrPart(d))
+    table.sort(found, function(a, b)
+        if (a.mps or 0) ~= (b.mps or 0) then
+            return (a.mps or 0) > (b.mps or 0)
         end
-    end
+        return tostring(a.name) < tostring(b.name)
+    end)
 
     return found
 end
