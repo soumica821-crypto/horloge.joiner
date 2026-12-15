@@ -1054,8 +1054,7 @@ async def ingest(body: Ingest, x_bot_token: Optional[str] = Header(None)):
         ):
             n += 1
 
-    if body.bases:
-        await db.base_scans.update_one(
+    await db.base_scans.update_one(
             {
                 "job_id": body.job_id,
                 "place_id": body.place_id
@@ -2180,7 +2179,7 @@ async def startup():
     expiration_worker_task = asyncio.create_task(expiration_worker())
 
     
-app.include_router(api)
+
 
 app.add_middleware(
     CORSMiddleware,
