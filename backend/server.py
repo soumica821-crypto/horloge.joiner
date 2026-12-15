@@ -2033,16 +2033,7 @@ async def revoke_slot(sid: str, user=Depends(admin_user)):
     await db.market.update_many({"slot_id": sid, "status": "active"}, {"$set": {"status": "cancelled"}})
     return {"ok": True}
 
-@app.on_event("startup")
-@app.on_event("startup")
-async def startup():
-    global discord_log_worker_task, expiration_worker_task
 
-    await migrate_old_divisions()
-
-    await db.users.create_index("id", unique=True)
-async def startup():
-    global discord_log_worker_task, expiration_worker_task
 
 
 
