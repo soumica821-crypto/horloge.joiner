@@ -8,6 +8,11 @@ local TweenService = game:GetService("TweenService")
 local SoundService = game:GetService("SoundService")
 local RunService = game:GetService("RunService")
 local LP = Players.LocalPlayer
+while not LP do
+    RunService.Heartbeat:Wait()
+    LP = Players.LocalPlayer
+end
+
 local req = (syn and syn.request) or http_request or request or (http and http.request) or (fluxus and fluxus.request) or (krnl and krnl.request)
 local API = "__API__"
 
@@ -752,153 +757,94 @@ local function addRow(ui, text, color, btnText, onClick, name, image, playAlertO
 end
 
 -- =========================================================================
--- SCANNER BASÉ SUR SYNCHRONIZER + GC + ANIMALPODIUMS (SANS OVERHEAD)
+-- MOUVEMENT AUTO-AFK TOUTES LES 30s (SAUT + TOURNER EN ROND + DÉPLACEMENT)
 -- =========================================================================
-local MPS_SUFFIX = { K = 1e3, M = 1e6, B = 1e9, T = 1e12, Q = 1e15 }
-local BLOCKING_MACHINES = { Fuse = true, Duel = true, Trade = true, Crafting = true }
+local _antiAfkToken = 0
+local function startMovementPulse30s()
+    _antiAfkToken = _antiAfkToken + 1
+    local myToken = _antiAfkToken
 
-local _syncCached = nil
-local _gcChannels = nil
-local _gcLastScan = 0
+    task.spawn(function()
+        while _antiAfkToken == myToken do
+            task.wait(30)
+            if _antiAfkToken ~= myToken then break end
 
-local function getSynchronizer()
-    if _syncCached then return _syncCached end
-    local ok, mod = pcall(function()
-        local pkgs = ReplicatedStorage:FindFirstChild("Packages")
-        local syncInst = pkgs and pkgs:FindFirstChild("Synchronizer")
-        if not syncInst then return nil end
-        return require(syncInst)
-    end)
-    if ok and type(mod) == "table" then
-        _syncCached = mod
-        return mod
-    end
-    return nil
-end
+            pcall(function()
+                local char = LP.Character
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                local root = char and char:FindFirstChild("HumanoidRootPart")
+                if not hum or not root or hum.Health <= 0 then return end
 
-local function readChannelKey(channel, key)
-    if type(channel) ~= "table" then return nil end
-    local ok, val = pcall(function()
-        local ct = rawget(channel, "CacheTable")
-        if type(ct) == "table" and rawget(ct, key) ~= nil then
-            return rawget(ct, key)
-        end
-        local d = rawget(channel, "Data")
-        if type(d) == "table" and rawget(d, key) ~= nil then
-            return rawget(d, key)
-        end
-        return rawget(channel, key)
-    end)
-    return ok and val or nil
-end
+                -- 1) Saut
+                hum.Jump = true
+                pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
 
-local function scanGcChannels(plotNames)
-    if type(getgc) ~= "function" then return nil end
-    local found = {}
-    local ok, gcList = pcall(function()
-        if type(filtergc) == "function" then
-            return filtergc("table", { Keys = { "CacheTable" } }, true)
-        end
-        return getgc(true)
-    end)
-    if not ok or type(gcList) ~= "table" then return nil end
+                -- 2) Tourner en rond + petit déplacement pendant ~1.2s
+                local spinConn
+                local tEnd = os.clock() + 1.2
+                local dirIdx = ((math.floor(os.clock() / 30)) % 4) + 1
+                local dirs = {
+                    Vector3.new(1.5, 0, 0),
+                    Vector3.new(-1.5, 0, 0),
+                    Vector3.new(0, 0, 1.5),
+                    Vector3.new(0, 0, -1.5),
+                }
+                local moveVec = dirs[dirIdx]
 
-    for _, item in ipairs(gcList) do
-        if type(item) == "table" then
-            local ct = rawget(item, "CacheTable")
-            if type(ct) == "table" then
-                for k, v in pairs(ct) do
-                    if type(k) == "string" and plotNames[k] and type(v) == "table" then
-                        found[k] = v
-                    elseif type(v) == "table" and type(v.Name) == "string" and plotNames[v.Name] then
-                        found[v.Name] = v
+                pcall(function() hum:Move(moveVec, true) end)
+
+                spinConn = RunService.Heartbeat:Connect(function(dt)
+                    if _antiAfkToken ~= myToken or os.clock() >= tEnd then
+                        if spinConn then spinConn:Disconnect() end
+                        return
                     end
+                    local r = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+                    if r then
+                        r.CFrame = r.CFrame * CFrame.Angles(0, math.rad(360 * dt * 1.5), 0)
+                    end
+                end)
+
+                task.wait(1.25)
+                if spinConn and spinConn.Connected then
+                    spinConn:Disconnect()
                 end
-            end
+                pcall(function() hum:Move(Vector3.zero, false) end)
+            end)
         end
-    end
-    return next(found) and found or nil
+    end)
+end
+startMovementPulse30s()
+
+-- =========================================================================
+-- BRAINROT SCANNER (BASES + CONVOYEUR, SANS ANCIENNE VERSION)
+-- =========================================================================
+local BrainrotScanner = {}
+
+local function normName(s)
+    local v = tostring(s or ""):lower()
+    v = v:gsub("^steal%s+", "")
+    v = v:gsub("%b()", "")
+    v = v:gsub("%[.-%]", "")
+    v = v:gsub("[%s%-_'%.:+]", "")
+    return v
 end
 
-local function getAllChannels(plotsFolder)
-    local sync = getSynchronizer()
-    if sync and type(sync.GetAllChannels) == "function" then
-        local ok, chans = pcall(function() return sync:GetAllChannels() end)
-        if ok and type(chans) == "table" and next(chans) then
-            return chans
-        end
-    end
+local DEFAULT_BLACKLIST = {
+    octopubase = true,
+    octopusbase = true,
+}
 
-    local plotNames = {}
-    for _, p in ipairs(plotsFolder:GetChildren()) do
-        plotNames[p.Name] = true
+local function isBlacklisted(name, index)
+    local n = normName(name)
+    local i = normName(index)
+    if (n ~= "" and DEFAULT_BLACKLIST[n]) or (i ~= "" and DEFAULT_BLACKLIST[i]) then
+        return true
     end
-
-    local now = tick()
-    if not _gcChannels or (now - _gcLastScan) >= 1.5 then
-        _gcLastScan = now
-        local scanned = scanGcChannels(plotNames)
-        if scanned then
-            _gcChannels = scanned
-        end
-    end
-    return _gcChannels or {}
-end
-
-local function resolveChannelForPlot(plot, channels)
-    if type(channels) == "table" then
-        local direct = rawget(channels, plot.Name)
-        if type(direct) == "table" then
-            return direct
-        end
-        for _, ch in pairs(channels) do
-            if type(ch) == "table" then
-                local pObj = rawget(ch, "Plot") or rawget(ch, "Base")
-                if pObj == plot or rawget(ch, "Name") == plot.Name then
-                    return ch
-                end
-            end
-        end
-    end
-
-    local sync = getSynchronizer()
-    if sync and type(sync.Get) == "function" then
-        local ok, ch = pcall(function() return sync:Get(plot.Name) end)
-        if ok and type(ch) == "table" then
-            return ch
-        end
-    end
-    return nil
-end
-
-local function isOwnBase(owner)
-    if not owner or not LP then return false end
-    if typeof(owner) == "Instance" and owner:IsA("Player") then
-        return owner.UserId == LP.UserId
-    elseif type(owner) == "number" then
-        return owner == LP.UserId
-    elseif type(owner) == "table" and owner.UserId then
-        return tonumber(owner.UserId) == LP.UserId
-    elseif type(owner) == "string" then
-        local lo = string.lower(owner)
-        return lo == string.lower(LP.Name) or lo == string.lower(LP.DisplayName or "")
-    end
-    return false
-end
-
-local function isOwnerPresent(owner)
-    if not owner then return false end
-    if typeof(owner) == "Instance" and owner:IsA("Player") then
-        return owner.Parent == Players
-    elseif type(owner) == "number" then
-        return Players:GetPlayerByUserId(owner) ~= nil
-    elseif type(owner) == "table" and owner.UserId then
-        return Players:GetPlayerByUserId(tonumber(owner.UserId)) ~= nil
-    elseif type(owner) == "string" then
-        if Players:FindFirstChild(owner) then return true end
-        local lo = string.lower(owner)
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if string.lower(plr.Name) == lo or string.lower(plr.DisplayName or "") == lo then
+    local cfgList = _G.SHARED_BLACKLIST_ITEMS or _G._stp_blacklistCfg
+    if type(cfgList) == "table" then
+        for _, item in ipairs(cfgList) do
+            local kn = normName(item)
+            if kn ~= "" and (kn == n or kn == i) then
                 return true
             end
         end
@@ -906,153 +852,341 @@ local function isOwnerPresent(owner)
     return false
 end
 
-local function isBlockedByMachine(animalData)
-    local m = type(animalData) == "table" and animalData.Machine
-    return type(m) == "table" and BLOCKING_MACHINES[m.Type] == true
-end
+local function getPriorityRank(name, index)
+    local list = (_G._stp_priorityCfg and #_G._stp_priorityCfg > 0 and _G._stp_priorityCfg)
+        or _G.SHARED_PRIORITY_ITEMS
+    if type(list) ~= "table" then return nil end
 
-local function formatRate(num)
-    if type(num) ~= "number" or num <= 0 then
-        return "0/s"
-    end
-    if num >= 1e15 then return string.format("%.2fQ/s", num / 1e15) end
-    if num >= 1e12 then return string.format("%.2fT/s", num / 1e12) end
-    if num >= 1e9  then return string.format("%.2fB/s", num / 1e9) end
-    if num >= 1e6  then return string.format("%.2fM/s", num / 1e6) end
-    if num >= 1e3  then return string.format("%.1fK/s", num / 1e3) end
-    return tostring(math.floor(num)) .. "/s"
-end
+    local keys = {}
+    if name and name ~= "" then keys[#keys + 1] = normName(name) end
+    if index and index ~= "" then keys[#keys + 1] = normName(index) end
 
-local function parseWorldMPS(plot, slot)
-    local podiums = plot and plot:FindFirstChild("AnimalPodiums")
-    local podium = podiums and podiums:FindFirstChild(tostring(slot))
-    if not podium then return 0, "" end
-
-    local bestNum = 0
-    local bestRaw = ""
-
-    local function walk(node)
-        for _, child in ipairs(node:GetChildren()) do
-            if child:IsA("TextLabel") or child:IsA("TextButton") then
-                local raw = tostring(child.Text or "")
-                local numStr, suf = string.match(raw, "%$%s*([%d%.]+)%s*([KMBTQ]?)%s*/s")
-                if not numStr then
-                    numStr, suf = string.match(raw, "([%d%.]+)%s*([KMBTQ]?)%s*/s")
+    for rank, want in ipairs(list) do
+        local w = normName(want)
+        if w ~= "" then
+            for _, k in ipairs(keys) do
+                if k == w or (#w >= 4 and k:find(w, 1, true)) or (#k >= 4 and w:find(k, 1, true)) then
+                    return rank
                 end
-                local n = tonumber(numStr)
-                if n then
-                    local total = n * (MPS_SUFFIX[string.upper(suf or "")] or 1)
-                    if total > bestNum then
-                        bestNum = total
-                        bestRaw = raw:gsub("^%s+", ""):gsub("%s+$", "")
+            end
+        end
+    end
+    return nil
+end
+
+local AnimalsData, MutationsData, TraitsData, NumberUtils
+
+local function safeRequire(inst)
+    if not inst then return nil end
+    local ok, mod = pcall(require, inst)
+    return ok and mod or nil
+end
+
+local function loadGameData()
+    local datas = ReplicatedStorage:FindFirstChild("Datas")
+    local utils = ReplicatedStorage:FindFirstChild("Utils")
+    if datas then
+        AnimalsData = AnimalsData or safeRequire(datas:FindFirstChild("Animals"))
+        MutationsData = MutationsData or safeRequire(datas:FindFirstChild("Mutations"))
+        TraitsData = TraitsData or safeRequire(datas:FindFirstChild("Traits"))
+    end
+    if utils then
+        NumberUtils = NumberUtils or safeRequire(utils:FindFirstChild("NumberUtils"))
+    end
+end
+
+function BrainrotScanner.CalcGen(index, mutation, traits)
+    loadGameData()
+    if type(AnimalsData) ~= "table" then return 0 end
+    local info = AnimalsData[index]
+    if type(info) ~= "table" or not info.Generation then return 0 end
+
+    local mult = 1
+    if mutation and mutation ~= "None" and mutation ~= "" and type(MutationsData) == "table" then
+        local m = MutationsData[mutation]
+        if type(m) == "table" and m.Modifier then
+            mult += m.Modifier
+        end
+    end
+    if type(traits) == "table" and type(TraitsData) == "table" then
+        for _, tr in ipairs(traits) do
+            local t = TraitsData[tr]
+            if type(t) == "table" and t.MultiplierModifier then
+                mult += t.MultiplierModifier
+            end
+        end
+    end
+    return math.floor(info.Generation * mult + 0.5)
+end
+
+function BrainrotScanner.FormatGen(val)
+    val = tonumber(val) or 0
+    if NumberUtils and type(NumberUtils.ToString) == "function" then
+        local ok, txt = pcall(NumberUtils.ToString, NumberUtils, val)
+        if ok and type(txt) == "string" and txt ~= "" then
+            return "$" .. txt .. "/s"
+        end
+    end
+    if val >= 1e9 then return string.format("$%.2fB/s", val / 1e9) end
+    if val >= 1e6 then return string.format("$%.2fM/s", val / 1e6) end
+    if val >= 1e3 then return string.format("$%.2fK/s", val / 1e3) end
+    return string.format("$%d/s", math.floor(val))
+end
+
+local cachedChannels = nil
+local lastGcScan = 0
+
+local function looksLikeChannelMap(t, plotNames)
+    if type(t) ~= "table" then return 0 end
+    local hits, seen = 0, 0
+    for k, v in next, t do
+        seen += 1
+        if type(k) == "string" and plotNames[k]
+            and type(v) == "table" and type(rawget(v, "CacheTable")) == "table" then
+            hits += 1
+        end
+        if seen >= 64 then break end
+    end
+    return hits
+end
+
+local function findChannelsViaGC()
+    if type(getgc) ~= "function" then return nil end
+    local plotsFolder = workspace:FindFirstChild("Plots")
+    if not plotsFolder then return nil end
+
+    local plotNames = {}
+    for _, plot in ipairs(plotsFolder:GetChildren()) do
+        plotNames[plot.Name] = true
+    end
+    if not next(plotNames) then return nil end
+
+    local best, bestHits = nil, 0
+    pcall(function()
+        local gc = getgc(true)
+        for i = 1, #gc do
+            local t = gc[i]
+            if type(t) == "table" then
+                local pk = 0
+                for k in next, t do
+                    if type(k) == "string" and plotNames[k] then
+                        pk += 1
+                        if pk >= 2 then break end
+                    end
+                end
+                if pk >= 2 then
+                    local hits = looksLikeChannelMap(t, plotNames)
+                    if hits > bestHits and hits >= 2 then
+                        best, bestHits = t, hits
                     end
                 end
             end
-            walk(child)
+        end
+    end)
+    return best
+end
+
+function BrainrotScanner.GetChannels(forceRefresh)
+    if type(_G.YxySyncAll) == "function" then
+        local ok, res = pcall(_G.YxySyncAll)
+        if ok and type(res) == "table" and next(res) then
+            return res
         end
     end
 
-    walk(podium)
-    return bestNum, bestRaw
+    local now = os.clock()
+    if not forceRefresh and cachedChannels and (now - lastGcScan) < 2 then
+        return cachedChannels
+    end
+    lastGcScan = now
+    local found = findChannelsViaGC()
+    if found then
+        cachedChannels = found
+    end
+    return cachedChannels or {}
 end
 
-local function getPetModelFromPodium(plot, slot)
-    local podiums = plot and plot:FindFirstChild("AnimalPodiums")
-    local podium = podiums and podiums:FindFirstChild(tostring(slot))
-    if not podium then return nil end
+local function isMineOwnerName(owner)
+    if type(owner) ~= "string" or owner == "" then return false end
+    local low = owner:lower()
+    local me = LP.Name:lower()
+    local disp = LP.DisplayName:lower()
+    if low == me or low == disp then return true end
+    local fromSign = low:match("^(.+)'s base$")
+    return fromSign ~= nil and (fromSign == me or fromSign == disp)
+end
 
-    local ignored = { Claim = true, Base = true, Decorations = true }
-    local function findModel(parent)
-        for _, child in ipairs(parent:GetChildren()) do
-            if child:IsA("Model") and not ignored[child.Name] and child:FindFirstChildWhichIsA("MeshPart", true) then
-                return child
-            end
-            local found = findModel(child)
-            if found then return found end
-        end
+local function getPlotOwner(plot)
+    local sign = plot:FindFirstChild("PlotSign")
+    if not sign then return nil end
+    local yb = sign:FindFirstChild("YourBase")
+    if yb and yb:IsA("BillboardGui") and yb.Enabled == true then
+        return LP.Name
+    end
+    local lbl = sign:FindFirstChildWhichIsA("TextLabel", true)
+    if not lbl or not lbl.Text or lbl.Text == "" or lbl.Text:lower():find("empty") then
         return nil
     end
-
-    return findModel(podium) or podium
+    return lbl.Text:match("^(.+)'s Base$") or lbl.Text
 end
 
-local function resolveMutationText(animalData)
-    if type(animalData) ~= "table" then return "Normal" end
-    local mut = animalData.Mutation or animalData.Mut
-    if type(mut) == "table" then
-        mut = mut.Name or mut.Type or mut.Id
+local function getPodiumInfo(plot, slot)
+    local podiums = plot:FindFirstChild("AnimalPodiums")
+    local podium = podiums and podiums:FindFirstChild(tostring(slot))
+    if not podium then return nil, nil end
+
+    local model
+    for _, child in ipairs(podium:GetChildren()) do
+        if child:IsA("Model") and child:FindFirstChildOfClass("Humanoid") and not Players:GetPlayerFromCharacter(child) then
+            model = child
+            break
+        end
     end
-    local s = tostring(mut or "Normal"):gsub("^%s+", ""):gsub("%s+$", "")
-    return s ~= "" and s or "Normal"
+
+    local pos
+    local cf = podium:GetPivot()
+    if cf and cf.Position.Magnitude > 1 then
+        pos = cf.Position
+    elseif podium:IsA("BasePart") and podium.Position.Magnitude > 1 then
+        pos = podium.Position
+    end
+
+    return pos, model
 end
 
-local function resolveAnimalName(animalData, modelInst)
-    if type(animalData) == "table" and animalData.Index and tostring(animalData.Index) ~= "" then
-        return tostring(animalData.Index)
+function BrainrotScanner.ScanBases(includeMine)
+    loadGameData()
+    local plotsFolder = workspace:FindFirstChild("Plots")
+    if not plotsFolder then return {} end
+
+    local channels = BrainrotScanner.GetChannels()
+    local results = {}
+
+    for _, plot in ipairs(plotsFolder:GetChildren()) do
+        local owner = getPlotOwner(plot)
+        local mine = isMineOwnerName(owner)
+        if mine and not includeMine then continue end
+
+        local ch = channels[plot.Name]
+        local ct = type(ch) == "table" and rawget(ch, "CacheTable")
+        local animalList = type(ct) == "table" and (rawget(ct, "AnimalList") or rawget(ct, "Animals"))
+
+        if type(animalList) == "table" then
+            for slot, entry in pairs(animalList) do
+                if type(entry) == "table" then
+                    local index = entry.Index or entry.Name or entry.PetName or "?"
+                    local info = (type(AnimalsData) == "table" and AnimalsData[index]) or nil
+                    local displayName = (type(info) == "table" and info.DisplayName) or tostring(index)
+
+                    if not isBlacklisted(displayName, index) then
+                        local mps = BrainrotScanner.CalcGen(index, entry.Mutation, entry.Traits)
+                        local pos, model = getPodiumInfo(plot, slot)
+                        local slotStr = tostring(slot)
+                        results[#results + 1] = {
+                            uid = plot.Name .. "_" .. slotStr,
+                            plot = plot.Name,
+                            slot = slotStr,
+                            owner = owner,
+                            mine = mine,
+                            index = index,
+                            name = displayName,
+                            mutation = entry.Mutation or "None",
+                            traits = entry.Traits,
+                            mps = mps,
+                            genValue = mps,
+                            generation = BrainrotScanner.FormatGen(mps),
+                            genText = BrainrotScanner.FormatGen(mps),
+                            priorityRank = getPriorityRank(displayName, index),
+                            position = pos,
+                            model = model,
+                            conveyor = false,
+                        }
+                    end
+                end
+            end
+        end
     end
-    if modelInst and modelInst:IsA("Model") and modelInst.Name ~= "" then
-        return tostring(modelInst.Name)
+
+    table.sort(results, function(a, b)
+        if a.priorityRank and b.priorityRank then
+            if a.priorityRank ~= b.priorityRank then return a.priorityRank < b.priorityRank end
+        elseif a.priorityRank then
+            return true
+        elseif b.priorityRank then
+            return false
+        end
+        return (a.mps or 0) > (b.mps or 0)
+    end)
+
+    return results
+end
+
+function BrainrotScanner.ScanConveyor()
+    local found = {}
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if not (obj:IsA("ProximityPrompt") and obj.Enabled) then continue end
+        local action = obj.ActionText or ""
+        if not (action == "Purchase" or action:lower():find("purchase") or action:lower():find("comprar")) then
+            continue
+        end
+
+        local parent = obj.Parent
+        local part = (parent and parent:IsA("Attachment") and parent.Parent) or parent
+        if not (part and part:IsA("BasePart")) then continue end
+
+        local model, cur = nil, part
+        for _ = 1, 8 do
+            if cur and cur:IsA("Model") then
+                model = cur
+                break
+            end
+            cur = cur and cur.Parent
+        end
+
+        local rawName = (obj.ObjectText ~= "" and obj.ObjectText)
+            or (model and model.Name ~= "" and model.Name)
+            or "Brainrot"
+
+        if not isBlacklisted(rawName, model and model.Name) then
+            found[#found + 1] = {
+                name = rawName,
+                mutation = "Convoyeur",
+                mps = 0,
+                generation = "Achat",
+                genText = "Achat",
+                prompt = obj,
+                part = part,
+                model = model,
+                position = part.Position,
+                priorityRank = getPriorityRank(rawName, model and model.Name),
+                conveyor = true,
+            }
+        end
     end
-    return ""
+    return found
 end
 
 local function scan()
-    local found, seen = {}, {}
-    local plotsFolder = workspace:FindFirstChild("Plots")
-    if not plotsFolder then return found end
-
-    local channels = getAllChannels(plotsFolder)
-
-    for _, plot in ipairs(plotsFolder:GetChildren()) do
-        local channel = resolveChannelForPlot(plot, channels)
-        if channel then
-            local owner = readChannelKey(channel, "Owner")
-            if not isOwnBase(owner) and isOwnerPresent(owner) then
-                local animalList = readChannelKey(channel, "AnimalList")
-                if type(animalList) == "table" then
-                    for slot, animalData in pairs(animalList) do
-                        if type(animalData) == "table" and not isBlockedByMachine(animalData) then
-                            local slotKey = plot.Name .. "_" .. tostring(slot)
-                            if not seen[slotKey] then
-                                local modelInst = getPetModelFromPodium(plot, slot)
-                                local name = resolveAnimalName(animalData, modelInst)
-                                if name ~= "" then
-                                    seen[slotKey] = true
-                                    local mut = resolveMutationText(animalData)
-                                    local genNum, rawRate = parseWorldMPS(plot, slot)
-
-                                    if genNum <= 0 and type(animalData.Generation) == "number" then
-                                        genNum = animalData.Generation
-                                    elseif genNum <= 0 and type(animalData.Rate) == "number" then
-                                        genNum = animalData.Rate
-                                    end
-
-                                    local genText = (rawRate ~= "" and rawRate) or formatRate(genNum)
-                                    table.insert(found, {
-                                        name = name,
-                                        mutation = mut,
-                                        generation = genText,
-                                        mps = genNum,
-                                        plot = plot.Name,
-                                        slot = tostring(slot)
-                                    })
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-        end
+    local merged = {}
+    local bases = BrainrotScanner.ScanBases(false)
+    for _, it in ipairs(bases) do
+        table.insert(merged, it)
     end
-
-    table.sort(found, function(a, b)
-        if (a.mps or 0) ~= (b.mps or 0) then
-            return (a.mps or 0) > (b.mps or 0)
+    local conv = BrainrotScanner.ScanConveyor()
+    for _, it in ipairs(conv) do
+        table.insert(merged, it)
+    end
+    table.sort(merged, function(a, b)
+        if a.priorityRank and b.priorityRank then
+            if a.priorityRank ~= b.priorityRank then return a.priorityRank < b.priorityRank end
+        elseif a.priorityRank then
+            return true
+        elseif b.priorityRank then
+            return false
         end
-        return tostring(a.name) < tostring(b.name)
+        return (a.mps or 0) > (b.mps or 0)
     end)
-
-    return found
+    return merged
 end
 
 local function deepScan()
