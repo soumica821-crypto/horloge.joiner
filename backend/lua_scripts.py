@@ -1,4 +1,3 @@
-COMMON = r'''
 if not game:IsLoaded() then game.Loaded:Wait() end
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
@@ -758,6 +757,12 @@ local function txt(o)
     return o.Text
 end
 
+local function cleanStr(v)
+    if v == nil then return nil end
+    local s = tostring(v):gsub("<[^>]->", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    return s ~= "" and s or nil
+end
+
 local ANIMALS = {}
 pcall(function()
     for _, a in ipairs(ReplicatedStorage.Models.Animals:GetChildren()) do ANIMALS[a.Name] = true end
@@ -791,29 +796,42 @@ local function readGuiBlock(root)
     local mut = "Normal"
     local gen = ""
 
+    local parentObj = root.Parent
+    if parentObj then
+        name = cleanStr(parentObj:GetAttribute("Brainrot") or parentObj:GetAttribute("Animal") or parentObj:GetAttribute("DisplayName")) or name
+        mut = cleanStr(parentObj:GetAttribute("Mutation")) or mut
+        gen = cleanStr(parentObj:GetAttribute("Generation") or parentObj:GetAttribute("Gen") or parentObj:GetAttribute("Income") or parentObj:GetAttribute("Rate")) or gen
+    end
+
     local dn = root:FindFirstChild("DisplayName", true)
-    local candName = dn and txt(dn)
-    if candName and candName ~= "" and candName ~= "DisplayName" then
+    local candName = dn and cleanStr(txt(dn))
+    if candName and candName ~= "DisplayName" then
         name = candName
     end
 
     local m = root:FindFirstChild("Mutation", true)
-    local candMut = m and ((m:IsA("GuiObject") and m.Visible) or not m:IsA("GuiObject")) and txt(m)
-    if candMut and candMut ~= "" and candMut ~= "Mutation" then
+    local candMut = m and ((m:IsA("GuiObject") and m.Visible) or not m:IsA("GuiObject")) and cleanStr(txt(m))
+    if candMut and candMut ~= "Mutation" then
         mut = candMut
     end
 
+    local textCandidates = {}
     for _, d in ipairs(root:GetDescendants()) do
-        local t = txt(d)
-        if t and t ~= "" then
-            if gen == "" and string.find(t, "/s", 1, true) then
+        local t = cleanStr(txt(d))
+        if t then
+            local low = string.lower(t)
+            if gen == "" and (string.find(low, "/s", 1, true) or string.find(low, "per sec", 1, true)) then
                 gen = t
-            elseif not name and d:IsA("TextLabel") and d.Name ~= "Mutation" and not string.find(t, "/s", 1, true) then
-                if t ~= "DisplayName" and t ~= "Normal" then
-                    name = t
+            elseif d:IsA("TextLabel") and d.Name ~= "Mutation" then
+                if t ~= "DisplayName" and t ~= "Mutation" and t ~= "Normal" and not string.find(low, "/s", 1, true) then
+                    table.insert(textCandidates, t)
                 end
             end
         end
+    end
+
+    if not name and #textCandidates > 0 then
+        name = textCandidates[1]
     end
 
     if name then
@@ -825,23 +843,29 @@ end
 local function scan()
     local found, seen = {}, {}
     local function push(key, d)
-        if d and not seen[key] then
+        if d and d.name and not seen[key] then
             seen[key] = true
             table.insert(found, d)
         end
     end
 
     local baseRoots = getBaseContainers()
-    local searchTargets = (#baseRoots > 0) and baseRoots or {workspace}
+    if not baseRoots or #baseRoots == 0 then
+        return found
+    end
 
-    for _, root in ipairs(searchTargets) do
+    for _, root in ipairs(baseRoots) do
         for _, d in ipairs(root:GetDescendants()) do
             if d:IsA("BillboardGui") or d:IsA("SurfaceGui") then
                 local guiData = readGuiBlock(d)
                 if guiData then push(d, guiData) end
             elseif next(ANIMALS) and (d:IsA("Model") or d:IsA("BasePart")) and ANIMALS[d.Name] then
-                local gen = tostring(d:GetAttribute("Generation") or d:GetAttribute("Gen") or d:GetAttribute("Income") or "")
-                push(d, {name = d.Name, mutation = tostring(d:GetAttribute("Mutation") or "Normal"), generation = gen})
+                local gen = cleanStr(d:GetAttribute("Generation") or d:GetAttribute("Gen") or d:GetAttribute("Income") or d:GetAttribute("Rate")) or ""
+                push(d, {
+                    name = d.Name,
+                    mutation = cleanStr(d:GetAttribute("Mutation")) or "Normal",
+                    generation = gen
+                })
             end
         end
     end
@@ -858,179 +882,3 @@ local function deepScan()
     until tick() - t0 >= 4.5 or (tick() - t0 >= 1.2 and tick() - stable >= 0.9)
     return all, tick() - t0
 end
-'''
-
-CLIENT = COMMON + r'''
-local KEY = (getgenv and getgenv().script_key) or script_key
-local HWID = getHwid()
-local seen = {}
-local ui = buildUI("Horloge Joiner", function()
-    seen = {}
-end)
-
-local auth, err = call("POST", "/script/auth", {key = KEY, hwid = HWID})
-if not auth then
-    ui.button.Text = "Get a slot on the website"
-    handleAuthError(ui, err)
-    return
-end
-triggerExperience(ui, WHITE)
-local autoJoin = auth.auto_join
-ui.status.Text, ui.status.TextColor3 = "Connected as " .. auth.username .. " - waiting for logs...", WHITE
-ui.stats.Text = "Divisions: " .. table.concat(auth.divisions, ", ")
-
-local function refreshBtn()
-    ui.button.Text = autoJoin and "AUTO JOIN: ON" or "AUTO JOIN: OFF"
-    ui.button.BackgroundColor3 = autoJoin and WHITE or BTN_DARK
-    ui.button.TextColor3 = autoJoin and BG_DARK or WHITE
-end
-refreshBtn()
-ui.button.MouseButton1Click:Connect(function()
-    local r = call("POST", "/script/settings", {key = KEY, hwid = HWID, auto_join = not autoJoin})
-    if r then autoJoin = r.auto_join; refreshBtn() end
-end)
-
-local joiningUntil = 0
-local function join(log)
-    if tick() < joiningUntil then return end
-    joiningUntil = tick() + 8
-    ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), WHITE
-    launchTarget(log.place_id, log.job_id)
-end
-TeleportService.TeleportInitFailed:Connect(function(_, result)
-    joiningUntil = 0
-    ui.status.Text, ui.status.TextColor3 = "Join failed (" .. tostring(result) .. ") - waiting next log", GREY
-end)
-
-if auth.self_bot then
-    task.spawn(function()
-        local found = scan()
-        if #found > 0 then call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found}) end
-    end)
-end
-
-local TIER_COLORS = {
-    og = Color3.fromRGB(255, 255, 255),
-    peak = Color3.fromRGB(230, 230, 235),
-    high = Color3.fromRGB(195, 195, 205),
-    mid = Color3.fromRGB(160, 160, 170)
-}
-local since = auth.server_time
-while true do
-    local data = call("POST", "/script/poll", {key = KEY, hwid = HWID, since = since})
-    if data then
-        since = data.server_time
-        local best
-        for _, log in ipairs(data.logs) do
-            if not seen[log.id] and log.job_id ~= game.JobId then
-                seen[log.id] = true
-                addRow(
-                    ui,
-                    ("%s [%s] %s"):format(log.name, log.mutation, log.value_text),
-                    TIER_COLORS[log.tier] or WHITE,
-                    "JOIN",
-                    function() joiningUntil = 0; join(log) end,
-                    log.name,
-                    log.image,
-                    true
-                )
-                if not best then best = log end
-            end
-        end
-        if best and autoJoin then join(best) end
-    end
-    task.wait(1)
-end
-'''
-
-OWNER_SELFBOT = COMMON + r'''
-local KEY = (getgenv and getgenv().script_key) or script_key
-local HWID = getHwid()
-local ui = buildUI("Horloge Self Bot")
-local st, err = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
-if not st then
-    handleAuthError(ui, err)
-    return
-end
-triggerExperience(ui, WHITE)
-local enabled, running = st.enabled, false
-local function setStatus(t, c) ui.status.Text, ui.status.TextColor3 = t, c or GREY end
-local function setStats(s) ui.stats.Text = ("Servers scanned: %d  |  Brainrots shared: %d"):format(s.runs or 0, s.logged or 0) end
-local function refreshBtn()
-    ui.button.Text = enabled and "STOP SELF BOT" or "START SELF BOT"
-    ui.button.BackgroundColor3 = enabled and BTN_DARK or WHITE
-    ui.button.TextColor3 = enabled and WHITE or BG_DARK
-end
-setStats(st)
-refreshBtn()
-
-local cycle
-cycle = function()
-    if running then return end
-    running = true
-    while enabled do
-        local tickStart = tick()
-        setStatus("Scanning server " .. string.sub(game.JobId, 1, 8) .. "...", WHITE)
-        local found, took = deepScan()
-        local r, e = call("POST", "/script/report", {key = KEY, hwid = HWID, job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found, selfbot = true})
-        for _, b in ipairs(found) do
-            addRow(ui, ("%s [%s] %s"):format(b.name, b.mutation, b.generation), WHITE, nil, nil, b.name, nil, #found > 0)
-        end
-        if r then
-            setStats(r)
-            setStatus(("%d brainrots scanned, %d shared in %.1fs (1s loop)"):format(#found, r.inserted, took), WHITE)
-        else
-            setStatus("Report failed: " .. tostring(e), GREY)
-        end
-        local s2 = call("POST", "/script/selfbot/status", {key = KEY, hwid = HWID})
-        if s2 then enabled = s2.enabled end
-        if not enabled then break end
-        local elapsed = tick() - tickStart
-        if elapsed < 1 then
-            task.wait(1 - elapsed)
-        else
-            task.wait(1)
-        end
-    end
-    running = false
-    setStatus("Self bot stopped. Press START to run.", GREY)
-    refreshBtn()
-end
-
-ui.button.MouseButton1Click:Connect(function()
-    local r = call("POST", "/script/selfbot/set", {key = KEY, hwid = HWID, enabled = not enabled})
-    if r then
-        enabled = r.enabled
-        refreshBtn()
-        if enabled then task.spawn(cycle) end
-    end
-end)
-
-if enabled then
-    task.spawn(cycle)
-else
-    setStatus("Self bot stopped. Press START to run.", GREY)
-end
-'''
-
-BOT = COMMON + r'''
-local TOKEN = "__BOT_TOKEN__"
-local ui = buildUI("Horloge Bot")
-while true do
-    local tickStart = tick()
-    ui.status.Text = "Scanning..."
-    local found, took = deepScan()
-    local r = call("POST", "/logs/ingest", {job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found}, {["X-Bot-Token"] = TOKEN})
-    ui.status.Text = ("%d scanned, %d shared in %.1fs (1s loop)"):format(#found, r and r.inserted or 0, took)
-    local elapsed = tick() - tickStart
-    if elapsed < 1 then
-        task.wait(1 - elapsed)
-    else
-        task.wait(1)
-    end
-end
-'''
-
-
-def render(template: str, api: str, bot_token: str = "") -> str:
-    return template.replace("__API__", api).replace("__BOT_TOKEN__", bot_token)
