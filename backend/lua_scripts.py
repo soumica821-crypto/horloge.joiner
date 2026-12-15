@@ -1,7 +1,4 @@
-
 COMMON = r'''
-if not game:IsLoaded() then game.Loaded:Wait() end
-'''
 if not game:IsLoaded() then game.Loaded:Wait() end
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
@@ -886,3 +883,4 @@ local function deepScan()
     until tick() - t0 >= 4.5 or (tick() - t0 >= 1.2 and tick() - stable >= 0.9)
     return all, tick() - t0
 end
+'''
