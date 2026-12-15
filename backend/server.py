@@ -1784,6 +1784,20 @@ async def admin_overview(user=Depends(admin_user)):
         "ingest_url": f"{PUBLIC_API}/logs/ingest",
     }
 
+@api.get("/admin/base-scans")
+async def admin_base_scans(user=Depends(admin_user)):
+    scans = await db.base_scans.find(
+        {},
+        {"_id": 0}
+    ).sort(
+        "updated_at", -1
+    ).to_list(200)
+
+    return [
+        clean(scan)
+        for scan in scans
+    ]
+
 
 class SettingsIn(BaseModel):
     system_frozen: Optional[bool] = None
