@@ -808,12 +808,9 @@ local function readGuiBlock(root)
         if t and t ~= "" then
             if gen == "" and string.find(t, "/s", 1, true) then
                 gen = t
-            elseif not name and d:IsA("TextLabel") then
-                local low = string.lower(d.Name)
-                if string.find(low, "name", 1, true) or string.find(low, "title", 1, true) or string.find(low, "brainrot", 1, true) or string.find(low, "animal", 1, true) then
-                    if not string.find(t, "/s", 1, true) and not string.find(t, "$", 1, true) then
-                        name = t
-                    end
+            elseif not name and d:IsA("TextLabel") and d.Name ~= "Mutation" and not string.find(t, "/s", 1, true) then
+                if t ~= "DisplayName" and t ~= "Normal" then
+                    name = t
                 end
             end
         end
@@ -835,36 +832,16 @@ local function scan()
     end
 
     local baseRoots = getBaseContainers()
+    local searchTargets = (#baseRoots > 0) and baseRoots or {workspace}
 
-    for _, root in ipairs(baseRoots) do
-        for _, base in ipairs(root:GetChildren()) do
-            local pods = base:FindFirstChild("AnimalPodiums") or base:FindFirstChild("Podiums") or base:FindFirstChild("Slots") or base:FindFirstChild("Stands")
-            if pods then
-                for _, pod in ipairs(pods:GetChildren()) do
-                    local guiData = readGuiBlock(pod)
-                    if guiData then push(pod, guiData) end
-                end
-            end
-
-            for _, d in ipairs(base:GetDescendants()) do
-                if (d:IsA("BillboardGui") or d:IsA("SurfaceGui")) and (string.find(string.lower(d.Name), "animal", 1, true) or string.find(string.lower(d.Name), "brainrot", 1, true) or string.find(string.lower(d.Name), "podium", 1, true) or string.find(string.lower(d.Name), "slot", 1, true)) then
-                    push(d, readGuiBlock(d))
-                elseif next(ANIMALS) and (d:IsA("Model") or d:IsA("BasePart")) and ANIMALS[d.Name] then
-                    local gen = tostring(d:GetAttribute("Generation") or d:GetAttribute("Gen") or d:GetAttribute("Income") or "")
-                    push(d, {name = d.Name, mutation = tostring(d:GetAttribute("Mutation") or "Normal"), generation = gen})
-                end
-            end
-        end
-    end
-
-    if #found == 0 and next(ANIMALS) then
-        local searchTargets = (#baseRoots > 0) and baseRoots or {workspace}
-        for _, root in ipairs(searchTargets) do
-            for _, d in ipairs(root:GetDescendants()) do
-                if (d:IsA("Model") or d:IsA("BasePart")) and ANIMALS[d.Name] then
-                    local gen = tostring(d:GetAttribute("Generation") or d:GetAttribute("Gen") or d:GetAttribute("Income") or "")
-                    push(d, {name = d.Name, mutation = tostring(d:GetAttribute("Mutation") or "Normal"), generation = gen})
-                end
+    for _, root in ipairs(searchTargets) do
+        for _, d in ipairs(root:GetDescendants()) do
+            if d:IsA("BillboardGui") or d:IsA("SurfaceGui") then
+                local guiData = readGuiBlock(d)
+                if guiData then push(d, guiData) end
+            elseif next(ANIMALS) and (d:IsA("Model") or d:IsA("BasePart")) and ANIMALS[d.Name] then
+                local gen = tostring(d:GetAttribute("Generation") or d:GetAttribute("Gen") or d:GetAttribute("Income") or "")
+                push(d, {name = d.Name, mutation = tostring(d:GetAttribute("Mutation") or "Normal"), generation = gen})
             end
         end
     end
