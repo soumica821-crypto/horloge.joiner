@@ -1,4 +1,4 @@
- COMMON = r'''
+COMMON = r'''
 if not game:IsLoaded() then game.Loaded:Wait() end
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
@@ -756,9 +756,6 @@ local function addRow(ui, text, color, btnText, onClick, name, image, playAlertO
     end
 end
 
--- =========================================================================
--- MOUVEMENT AUTO-AFK TOUTES LES 30s (SAUT + TOURNER EN ROND + DÉPLACEMENT)
--- =========================================================================
 local _antiAfkToken = 0
 local function startMovementPulse30s()
     _antiAfkToken = _antiAfkToken + 1
@@ -775,11 +772,9 @@ local function startMovementPulse30s()
                 local root = char and char:FindFirstChild("HumanoidRootPart")
                 if not hum or not root or hum.Health <= 0 then return end
 
-                -- 1) Saut
                 hum.Jump = true
                 pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
 
-                -- 2) Tourner en rond + petit déplacement pendant ~1.2s
                 local spinConn
                 local tEnd = os.clock() + 1.2
                 local dirIdx = ((math.floor(os.clock() / 30)) % 4) + 1
@@ -815,9 +810,6 @@ local function startMovementPulse30s()
 end
 startMovementPulse30s()
 
--- =========================================================================
--- BRAINROT SCANNER (BASES + CONVOYEUR, SANS ANCIENNE VERSION)
--- =========================================================================
 local BrainrotScanner = {}
 
 local function normName(s)
@@ -1374,5 +1366,3 @@ end
 
 def render(template: str, api: str, bot_token: str = "") -> str:
     return template.replace("__API__", api).replace("__BOT_TOKEN__", bot_token)
-
-
