@@ -1,4 +1,4 @@
-COMMON = r'''
+ COMMON = r'''
 if not game:IsLoaded() then game.Loaded:Wait() end
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
@@ -108,120 +108,17 @@ local function playAlarm(force)
     end)
 end
 
-local visitedJobs = {}
-local visitedOrder = {}
-local MAX_VISITED = 60
-
-local function markVisited(jobId)
-    if type(jobId) ~= "string" or jobId == "" then return end
-    if visitedJobs[jobId] then return end
-    visitedJobs[jobId] = true
-    table.insert(visitedOrder, jobId)
-    if #visitedOrder > MAX_VISITED then
-        local oldest = table.remove(visitedOrder, 1)
-        visitedJobs[oldest] = nil
-    end
-end
-markVisited(game.JobId)
-
-local teleportLockUntil = 0
-local lastAttemptedJobId = nil
-
-local function joinServer(placeId, jobId, opts)
-    opts = opts or {}
+local function launchTarget(placeId, jobId)
     local pid = tonumber(placeId) or game.PlaceId
     local jid = tostring(jobId or "")
-    local cooldown = tonumber(opts.cooldown) or 7
-
-    if os.clock() < teleportLockUntil then
-        return false, "cooldown"
-    end
-    teleportLockUntil = os.clock() + cooldown
-    lastAttemptedJobId = jid ~= "" and jid or nil
-
-    if jid ~= "" and jid ~= game.JobId then
-        local ok = pcall(function()
+    if jid ~= "" then
+        return pcall(function()
             TeleportService:TeleportToPlaceInstance(pid, jid, LP)
         end)
-        if ok then return true, "instance" end
     end
-
-    if opts.allowRandomFallback ~= false then
-        local ok2 = pcall(function()
-            TeleportService:Teleport(pid, LP)
-        end)
-        if ok2 then return true, "random" end
-    end
-
-    teleportLockUntil = 0
-    return false, "failed"
-end
-
-local function fetchPublicServerJobId(placeId)
-    if not req then return nil end
-    local pid = tonumber(placeId) or game.PlaceId
-    local cursor = ""
-
-    for _ = 1, 3 do
-        local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s"):format(
-            pid,
-            cursor ~= "" and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
-        )
-        local ok, res = pcall(req, {Url = url, Method = "GET"})
-        if not ok or not res or res.StatusCode ~= 200 or not res.Body then
-            break
-        end
-
-        local decoded
-        if pcall(function() decoded = HttpService:JSONDecode(res.Body) end) and type(decoded) == "table" then
-            if type(decoded.data) == "table" then
-                for _, srv in ipairs(decoded.data) do
-                    local id = srv and srv.id
-                    local playing = tonumber(srv and srv.playing) or 0
-                    local maxPlayers = tonumber(srv and srv.maxPlayers) or 0
-                    if type(id) == "string" and id ~= "" and id ~= game.JobId and not visitedJobs[id] then
-                        if maxPlayers == 0 or playing < maxPlayers then
-                            return id
-                        end
-                    end
-                end
-            end
-            if type(decoded.nextPageCursor) == "string" and decoded.nextPageCursor ~= "" then
-                cursor = decoded.nextPageCursor
-            else
-                break
-            end
-        else
-            break
-        end
-    end
-
-    return nil
-end
-
-local function hopServer(placeId, preferredJobId, opts)
-    opts = opts or {}
-    local pid = tonumber(placeId) or game.PlaceId
-
-    if type(preferredJobId) == "string" and preferredJobId ~= "" and preferredJobId ~= game.JobId and not visitedJobs[preferredJobId] then
-        markVisited(preferredJobId)
-        local ok, mode = joinServer(pid, preferredJobId, opts)
-        if ok then return true, preferredJobId, mode end
-    end
-
-    local nextJob = fetchPublicServerJobId(pid)
-    if nextJob then
-        markVisited(nextJob)
-        local ok, mode = joinServer(pid, nextJob, opts)
-        if ok then return true, nextJob, mode end
-    end
-
-    local okFallback = joinServer(pid, nil, {cooldown = opts.cooldown or 7, allowRandomFallback = true})
-    return okFallback, nil, "random_fallback"
-end
-
-local function launchTarget(placeId, jobId)
-    return joinServer(placeId, jobId, {cooldown = 7, allowRandomFallback = true})
+    return pcall(function()
+        TeleportService:Teleport(pid, LP)
+    end)
 end
 
 local function triggerExperience(ui, accentColor)
@@ -919,7 +816,7 @@ end
 startMovementPulse30s()
 
 -- =========================================================================
--- BRAINROT SCANNER (BASES + CONVOYEUR)
+-- BRAINROT SCANNER (BASES + CONVOYEUR, SANS ANCIENNE VERSION)
 -- =========================================================================
 local BrainrotScanner = {}
 
@@ -1333,16 +1230,15 @@ ui.button.MouseButton1Click:Connect(function()
     if r then autoJoin = r.auto_join; refreshBtn() end
 end)
 
+local joiningUntil = 0
 local function join(log)
+    if tick() < joiningUntil then return end
+    joiningUntil = tick() + 8
     ui.status.Text, ui.status.TextColor3 = ("Joining %s [%s] %s..."):format(log.name, log.mutation, log.value_text), WHITE
-    local ok = joinServer(log.place_id, log.job_id, {cooldown = 8, allowRandomFallback = true})
-    if not ok then
-        ui.status.Text, ui.status.TextColor3 = "Join on cooldown - waiting...", GREY
-    end
+    launchTarget(log.place_id, log.job_id)
 end
-
 TeleportService.TeleportInitFailed:Connect(function(_, result)
-    teleportLockUntil = 0
+    joiningUntil = 0
     ui.status.Text, ui.status.TextColor3 = "Join failed (" .. tostring(result) .. ") - waiting next log", GREY
 end)
 
@@ -1373,7 +1269,7 @@ while true do
                     ("%s [%s] %s"):format(log.name, log.mutation, log.value_text),
                     TIER_COLORS[log.tier] or WHITE,
                     "JOIN",
-                    function() teleportLockUntil = 0; join(log) end,
+                    function() joiningUntil = 0; join(log) end,
                     log.name,
                     log.image,
                     true
@@ -1460,78 +1356,17 @@ end
 BOT = COMMON + r'''
 local TOKEN = "__BOT_TOKEN__"
 local ui = buildUI("Horloge Bot")
-local autoHop = true
-local teleportFailedFlag = false
-
-ui.button.Text = "AUTO HOP: ON"
-ui.button.BackgroundColor3 = WHITE
-ui.button.TextColor3 = BG_DARK
-
-ui.button.MouseButton1Click:Connect(function()
-    autoHop = not autoHop
-    ui.button.Text = autoHop and "AUTO HOP: ON" or "AUTO HOP: OFF"
-    ui.button.BackgroundColor3 = autoHop and WHITE or BTN_DARK
-    ui.button.TextColor3 = autoHop and BG_DARK or WHITE
-end)
-
-TeleportService.TeleportInitFailed:Connect(function(_, result)
-    teleportFailedFlag = true
-    teleportLockUntil = 0
-    if lastAttemptedJobId then
-        markVisited(lastAttemptedJobId)
-    end
-    ui.status.Text = "Hop failed (" .. tostring(result) .. ") - retrying..."
-    ui.status.TextColor3 = GREY
-end)
-
 while true do
     local tickStart = tick()
-    teleportFailedFlag = false
-    ui.status.Text = "Scanning " .. string.sub(game.JobId, 1, 8) .. "..."
-    ui.status.TextColor3 = WHITE
-
+    ui.status.Text = "Scanning..."
     local found, took = deepScan()
-    local r = call(
-        "POST",
-        "/logs/ingest",
-        {
-            job_id = game.JobId,
-            place_id = game.PlaceId,
-            players = #Players:GetPlayers(),
-            brainrots = found
-        },
-        {["X-Bot-Token"] = TOKEN}
-    )
-
-    local inserted = (r and r.inserted) or 0
-    ui.stats.Text = ("Last scan: %d found, %d shared in %.1fs"):format(#found, inserted, took)
-
-    if autoHop then
-        ui.status.Text = "Hopping to next server..."
-        ui.status.TextColor3 = GREY
-
-        local nextTarget = (type(r) == "table" and (r.next_job_id or r.target_job_id)) or nil
-        local okHop, targetJob, mode = hopServer(game.PlaceId, nextTarget, {cooldown = 6})
-
-        if okHop then
-            ui.status.Text = targetJob
-                and ("Teleporting to " .. string.sub(targetJob, 1, 8) .. "...")
-                or ("Teleporting (" .. tostring(mode) .. ")...")
-            local deadline = os.clock() + 8
-            while os.clock() < deadline and not teleportFailedFlag do
-                task.wait(0.25)
-            end
-            if teleportFailedFlag then
-                task.wait(2)
-            end
-        else
-            ui.status.Text = "Hop cooldown / retry in 4s..."
-            task.wait(4)
-        end
+    local r = call("POST", "/logs/ingest", {job_id = game.JobId, place_id = game.PlaceId, players = #Players:GetPlayers(), brainrots = found}, {["X-Bot-Token"] = TOKEN})
+    ui.status.Text = ("%d scanned, %d shared in %.1fs (1s loop)"):format(#found, r and r.inserted or 0, took)
+    local elapsed = tick() - tickStart
+    if elapsed < 1 then
+        task.wait(1 - elapsed)
     else
-        ui.status.Text = ("%d scanned, %d shared in %.1fs (hop OFF)"):format(#found, inserted, took)
-        local elapsed = tick() - tickStart
-        task.wait(elapsed < 1 and (1 - elapsed) or 1)
+        task.wait(1)
     end
 end
 '''
@@ -1539,3 +1374,5 @@ end
 
 def render(template: str, api: str, bot_token: str = "") -> str:
     return template.replace("__API__", api).replace("__BOT_TOKEN__", bot_token)
+
+
