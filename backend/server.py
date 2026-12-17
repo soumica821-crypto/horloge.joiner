@@ -482,10 +482,21 @@ async def set_filters(body: Filters, user=Depends(current_user)):
     return body.model_dump()
 
 
+
 async def send_discord_log(log):
     if not DISCORD_BOT_TOKEN:
-        logger.warning("Discord bot token is not configured")
         return
+
+    job_id = log.get("job_id")
+    place_id = log.get("place_id")
+
+    if not job_id:
+        return
+
+    for division in log.get("allowed_divisions", []):
+        if division in DISCORD_LOG_CHANNELS:
+            await discord_log_queue.put((job_id, place_id, division))
+
 
     divisions = log.get("allowed_divisions", [])
 
@@ -847,69 +858,177 @@ async def expiration_worker():
 
 
 
-
-
-
-
 async def discord_log_worker():
     async with httpx.AsyncClient(timeout=15) as hc:
         while True:
-            channel_id, embed = await discord_log_queue.get()
+            job_id, place_id, division = await discord_log_queue.get()
 
             try:
-                attempts = 0
+                channel_id = DISCORD_LOG_CHANNELS.get(division)
 
-                while True:
-                    try:
-                        response = await hc.post(
-                            f"{DISCORD_API}/channels/{channel_id}/messages",
-                            headers={
-                                "Authorization": f"Bot {DISCORD_BOT_TOKEN}"
-                            },
-                            json={
-                                "embeds": [embed],
-                                "allowed_mentions": {"parse": []}
-                            }
-                        )
+                if not channel_id:
+                    continue
 
-                        if response.status_code == 429:
-                            try:
-                                retry_after = float(
-                                    response.json().get("retry_after", 3)
-                                )
-                            except (ValueError, TypeError):
-                                retry_after = 3
+                logs = await db.logs.find(
+                    {
+                        "job_id": job_id,
+                        "place_id": place_id,
+                        "allowed_divisions": division
+                    },
+                    {"_id": 0}
+                ).sort("value", -1).to_list(120)
 
-                            logger.warning(
-                                "Discord rate limit: waiting %.2f seconds",
-                                retry_after
-                            )
-                            await asyncio.sleep(max(retry_after, 1))
-                            continue
+                if not logs:
+                    continue
 
+                best = logs[0]
+
+                grouped = {}
+
+                for item in logs:
+                    key = (item["name"], item.get("mutation", "Normal"))
+
+                    if key not in grouped:
+                        grouped[key] = {
+                            "name": item["name"],
+                            "mutation": item.get("mutation", "Normal"),
+                            "value": item.get("value", 0),
+                            "value_text": item.get("value_text", "?"),
+                            "count": 0
+                        }
+
+                    grouped[key]["count"] += 1
+
+                items = sorted(
+                    grouped.values(),
+                    key=lambda x: x["value"],
+                    reverse=True
+                )
+
+                lines = []
+
+                for item in items:
+                    count = item["count"]
+                    prefix = f"{count}x " if count > 1 else ""
+
+                    lines.append(
+                        f"• {prefix}**{item['name']}** "
+                        f"— {item['value_text']} "
+                        f"({item['mutation']})"
+                    )
+
+                description = "\n".join(lines)
+
+                if len(description) > 4000:
+                    description = description[:3950] + "\n…"
+
+                embed = {
+                    "title": f"🏆 {best['name']} — {best.get('value_text', '?')}",
+                    "description": description,
+                    "color": DISCORD_COLORS.get(division, 0x5865F2),
+                    "fields": [
+                        {
+                            "name": "Division",
+                            "value": DIVISIONS[division]["name"],
+                            "inline": True
+                        },
+                        {
+                            "name": "Brainrots found",
+                            "value": str(len(logs)),
+                            "inline": True
+                        },
+                        {
+                            "name": "Players",
+                            "value": str(best.get("players", "?")),
+                            "inline": True
+                        }
+                    ],
+                    "footer": {
+                        "text": "Horloge Joiner • Server Summary"
+                    },
+                    "timestamp": max(
+                        x["created_at"] for x in logs
+                    ).isoformat()
+                }
+
+                if best.get("image"):
+                    embed["thumbnail"] = {"url": best["image"]}
+
+                saved = await db.discord_server_messages.find_one({
+                    "job_id": job_id,
+                    "place_id": place_id,
+                    "division": division
+                })
+
+                headers = {
+                    "Authorization": f"Bot {DISCORD_BOT_TOKEN}"
+                }
+
+                payload = {
+                    "embeds": [embed],
+                    "allowed_mentions": {"parse": []}
+                }
+
+                if saved and saved.get("message_id"):
+                    response = await hc.patch(
+                        f"{DISCORD_API}/channels/{channel_id}/messages/{saved['message_id']}",
+                        headers=headers,
+                        json=payload
+                    )
+
+                    if response.status_code == 404:
+                        saved = None
+                    else:
                         response.raise_for_status()
-                        logger.info("Discord log sent successfully")
-                        break
 
-                    except httpx.HTTPStatusError as exc:
-                        logger.error(
-                            "Discord error: %s - %s",
-                            exc.response.status_code,
-                            exc.response.text[:300]
-                        )
-                        break
+                if not saved or not saved.get("message_id"):
+                    response = await hc.post(
+                        f"{DISCORD_API}/channels/{channel_id}/messages",
+                        headers=headers,
+                        json=payload
+                    )
+                    response.raise_for_status()
 
-                    except httpx.RequestError:
-                        attempts += 1
-                        logger.exception("Discord connection error")
+                    message_id = response.json()["id"]
 
-                        if attempts >= 3:
-                            logger.error("Notification abandoned after 3 attempts")
-                            break
+                    await db.discord_server_messages.update_one(
+                        {
+                            "job_id": job_id,
+                            "place_id": place_id,
+                            "division": division
+                        },
+                        {
+                            "$set": {
+                                "message_id": message_id,
+                                "channel_id": channel_id,
+                                "updated_at": now()
+                            }
+                        },
+                        upsert=True
+                    )
 
-                        await asyncio.sleep(3)
+                else:
+                    await db.discord_server_messages.update_one(
+                        {
+                            "job_id": job_id,
+                            "place_id": place_id,
+                            "division": division
+                        },
+                        {"$set": {"updated_at": now()}}
+                    )
 
-                await asyncio.sleep(3)
+                logger.info(
+                    "Discord server summary updated: %s / %s",
+                    job_id,
+                    division
+                )
+
+                await asyncio.sleep(1)
+
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Discord server summary error")
 
             finally:
                 discord_log_queue.task_done()
@@ -1114,6 +1233,7 @@ def log_view(log, divisions):
     return d
 
 
+
 @api.get("/logs")
 async def get_logs(
     limit: int = 60,
@@ -1129,22 +1249,125 @@ async def get_logs(
     if division in DIVISIONS:
         q["allowed_divisions"] = {"$in": [division]}
 
-    # Old frontend compatibility.
     if tier:
         q["tier"] = tier
 
     if cleared_at:
         q["created_at"] = {"$gt": cleared_at}
 
-    logs = await db.logs.find(
+    raw_logs = await db.logs.find(
         q, {"_id": 0}
     ).sort(
         "created_at", -1
-    ).to_list(min(limit, 200))
+    ).to_list(5000)
+
+    grouped_servers = {}
+
+    for log in raw_logs:
+        server_key = (
+            log.get("place_id"),
+            log.get("job_id")
+        )
+
+        if server_key not in grouped_servers:
+            grouped_servers[server_key] = {
+                "id": f"server:{log.get('place_id')}:{log.get('job_id')}",
+                "job_id": log.get("job_id"),
+                "place_id": log.get("place_id"),
+                "players": log.get("players", 0),
+                "created_at": log.get("created_at"),
+                "allowed_divisions": set(),
+                "brainrots": []
+            }
+
+        server = grouped_servers[server_key]
+
+        if log.get("created_at") and (
+            not server["created_at"]
+            or log["created_at"] > server["created_at"]
+        ):
+            server["created_at"] = log["created_at"]
+
+        server["players"] = log.get(
+            "players",
+            server["players"]
+        )
+
+        server["allowed_divisions"].update(
+            log.get("allowed_divisions", [])
+        )
+
+        server["brainrots"].append({
+            "name": log.get("name", "Unknown"),
+            "rarity": log.get("rarity", "Unknown"),
+            "image": log.get("image"),
+            "mutation": log.get("mutation", "Normal"),
+            "value": log.get("value", 0),
+            "value_text": log.get("value_text", "?"),
+            "created_at": log.get("created_at")
+        })
 
     divisions = allowed_divisions(await user_access(user))
+    results = []
 
-    return [log_view(x, divisions) for x in logs]
+    for server in grouped_servers.values():
+        brainrots = {}
+
+        for item in server["brainrots"]:
+            key = (
+                item["name"],
+                item["mutation"]
+            )
+
+            if key not in brainrots:
+                brainrots[key] = {
+                    **item,
+                    "count": 0
+                }
+
+            brainrots[key]["count"] += 1
+
+        items = sorted(
+            brainrots.values(),
+            key=lambda x: x["value"],
+            reverse=True
+        )
+
+        if not items:
+            continue
+
+        best = items[0]
+        allowed = sorted(server["allowed_divisions"])
+
+        summary = {
+            **server,
+            "allowed_divisions": allowed,
+            "divisions": allowed,
+            "division": allowed[0] if allowed else None,
+            "brainrots": items,
+            "name": best["name"],
+            "rarity": best["rarity"],
+            "image": best["image"],
+            "mutation": best["mutation"],
+            "value": best["value"],
+            "value_text": best["value_text"]
+        }
+
+        summary["locked"] = not bool(
+            set(allowed) & divisions
+        )
+
+        if summary["locked"]:
+            summary["job_id"] = None
+
+        results.append(clean(summary))
+
+    results.sort(
+        key=lambda x: x.get("created_at") or "",
+        reverse=True
+    )
+
+    return results[:min(limit, 200)]
 
 
 
