@@ -13,7 +13,6 @@ from urllib.parse import urlencode
 from nacl.signing import VerifyKey
 from nacl.exceptions import BadSignatureError
 
-
 import httpx
 import jwt
 from dotenv import load_dotenv
@@ -40,7 +39,6 @@ OWNER_DISCORD_ID = os.environ["OWNER_DISCORD_ID"]
 def is_owner(u):
     return u.get("discord_id") == OWNER_DISCORD_ID
 BOT_TOKEN = os.environ["BOT_API_TOKEN"]
-
 
 # Discord Logs Bot
 DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
@@ -84,21 +82,6 @@ DIVISIONS = {
     },
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 FRONTEND_URL = os.environ["FRONTEND_URL"]
 PUBLIC_API = os.environ["PUBLIC_API"].rstrip("/")
 DISCORD_CLIENT_ID = os.environ["DISCORD_CLIENT_ID"]
@@ -108,10 +91,8 @@ MOCK_LOGIN = os.environ["MOCK_LOGIN"].lower() == "true"
 DISCORD_API = "https://discord.com/api/v10"
 PLACE_ID = 109983668079237
 
-
 MAX_HOURS = 24
 MAX_RENT_PRICE = 5.25
-
 
 DEFAULT_SETTINGS = {
     "system_frozen": False,
@@ -128,17 +109,12 @@ DEFAULT_SETTINGS = {
     }
 }
 
-
-
-
 app = FastAPI()
 api = APIRouter(prefix="/api")
 logger = logging.getLogger("horloge")
 
 discord_log_queue = asyncio.Queue()
 discord_log_worker_task = None
-
-
 
 def now():
     return datetime.now(timezone.utc)
@@ -394,10 +370,6 @@ async def purchase(body: Purchase, user=Depends(current_user)):
                                    "started_at": now(), "expires_at": now() + timedelta(hours=body.hours),
                                    "rented_to": None, "rent_until": None})
 
-
-
-
-
     await add_tx(user["id"], "purchase", -cost, f"{d['name']} slot · {body.hours}h")
 
     await send_discord_dm(
@@ -408,8 +380,6 @@ async def purchase(body: Purchase, user=Depends(current_user)):
     )
 
     return {"ok": True, "cost": cost}
-
-
 
 # ---------------- Key ----------------
 @api.post("/key/reset-hwid")
@@ -481,28 +451,61 @@ async def set_filters(body: Filters, user=Depends(current_user)):
     await db.users.update_one({"id": user["id"]}, {"$set": {"filters": body.model_dump()}})
     return body.model_dump()
 
-
-
 async def send_discord_log(log):
     if not DISCORD_BOT_TOKEN:
+        logger.warning("Discord bot token is not configured")
         return
 
-    job_id = log.get("job_id")
-    place_id = log.get("place_id")
+    divisions = log.get("allowed_divisions", [])
 
-    if not job_id:
-        return
+    mutation = log.get("mutation", "Normal")
+    multiplier = MUTATIONS.get(mutation, 1.0)
 
-    for division in log.get("allowed_divisions", []):
-        if division in DISCORD_LOG_CHANNELS:
-            await discord_log_queue.put(
-                (job_id, place_id, division)
+    for division in divisions:
+        channel_id = DISCORD_LOG_CHANNELS.get(division)
+
+        if not channel_id:
+            logger.warning(
+                "Discord channel missing for division: %s",
+                division
             )
+            continue
 
+        embed = {
+            "title": log.get("name", "Unknown Brainrot"),
+            "color": DISCORD_COLORS.get(division, 0x5865F2),
+            "fields": [
+                {
+                    "name": "Rarity",
+                    "value": log.get("rarity", "Unknown"),
+                    "inline": True
+                },
+                {
+                    "name": "Mutation",
+                    "value": f"{mutation} (×{multiplier:g})",
+                    "inline": True
+                },
+                {
+                    "name": "Income",
+                    "value": log.get("value_text", "Unknown"),
+                    "inline": True
+                },
+                {
+                    "name": "Division",
+                    "value": DIVISIONS[division]["name"],
+                    "inline": True
+                }
+            ],
+            "footer": {
+                "text": "Horloge Joiner • Brainrot Logs"
+            },
+            "timestamp": log["created_at"].isoformat()
+        }
 
+        if log.get("image"):
+            embed["thumbnail"] = {"url": log["image"]}
 
-
-
+        await discord_log_queue.put((channel_id, embed))
 
 async def send_discord_dm(discord_id, title, description, color):
     if not DISCORD_BOT_TOKEN or not discord_id:
@@ -554,12 +557,6 @@ async def send_discord_dm(discord_id, title, description, color):
 
     return False
 
-
-
-
-
-
-
 # ---------------- Discord Slash Commands ----------------
 
 async def register_check_balance_command():
@@ -603,12 +600,6 @@ async def register_check_balance_command():
 
         response.raise_for_status()
         logger.info("Discord /check_balance registered")
-
-
-
-
-
-
 
 @app.post("/discord/interactions")
 async def discord_interactions(request: Request):
@@ -713,14 +704,6 @@ async def discord_interactions(request: Request):
         }
     }
 
-
-
-
-
-
-
-
-
 async def notify_slot_expiration(slot, user_id, end_at, prefix):
     remaining = (end_at - now()).total_seconds()
 
@@ -773,7 +756,6 @@ async def notify_slot_expiration(slot, user_id, end_at, prefix):
                 {"$set": {expired_field: end_key}}
             )
 
-
 async def expiration_worker():
     while True:
         try:
@@ -803,201 +785,78 @@ async def expiration_worker():
 
         await asyncio.sleep(30)
 
-
-
-
-
-
-
-
 async def discord_log_worker():
     async with httpx.AsyncClient(timeout=15) as hc:
         while True:
-            job_id, place_id, division = await discord_log_queue.get()
+            channel_id, embed = await discord_log_queue.get()
 
             try:
-                channel_id = DISCORD_LOG_CHANNELS.get(division)
+                attempts = 0
 
-                if not channel_id:
-                    continue
+                while True:
+                    try:
+                        response = await hc.post(
+                            f"{DISCORD_API}/channels/{channel_id}/messages",
+                            headers={
+                                "Authorization": f"Bot {DISCORD_BOT_TOKEN}"
+                            },
+                            json={
+                                "embeds": [embed],
+                                "allowed_mentions": {"parse": []}
+                            }
+                        )
 
-                logs = await db.logs.find(
-                    {
-                        "job_id": job_id,
-                        "place_id": place_id,
-                        "allowed_divisions": division
-                    },
-                    {"_id": 0}
-                ).sort("value", -1).to_list(120)
+                        if response.status_code == 429:
+                            try:
+                                retry_after = float(
+                                    response.json().get("retry_after", 3)
+                                )
+                            except (ValueError, TypeError):
+                                retry_after = 3
 
-                if not logs:
-                    continue
+                            logger.warning(
+                                "Discord rate limit: waiting %.2f seconds",
+                                retry_after
+                            )
+                            await asyncio.sleep(max(retry_after, 1))
+                            continue
 
-                best = logs[0]
-                grouped = {}
-
-                for item in logs:
-                    key = (
-                        item["name"],
-                        item.get("mutation", "Normal")
-                    )
-
-                    if key not in grouped:
-                        grouped[key] = {
-                            "name": item["name"],
-                            "mutation": item.get("mutation", "Normal"),
-                            "value": item.get("value", 0),
-                            "value_text": item.get("value_text", "?"),
-                            "count": 0
-                        }
-
-                    grouped[key]["count"] += 1
-
-                items = sorted(
-                    grouped.values(),
-                    key=lambda x: x["value"],
-                    reverse=True
-                )
-
-                title = (
-                    f"🏆 {best['name']} — "
-                    f"{best.get('value_text', '?')}"
-                )
-
-                lines = [
-                    f"Division : {DIVISIONS[division]['name']}",
-                    f"Brainrots : {len(logs)}",
-                    f"Players : {best.get('players', '?')}",
-                    ""
-                ]
-
-                for item in items:
-                    count = item["count"]
-                    prefix = f"{count}x " if count > 1 else ""
-
-                    lines.append(
-                        f"{prefix}{item['name']} — "
-                        f"{item['value_text']} "
-                        f"({item['mutation']})"
-                    )
-
-                # Discord limite les messages à 2000 caractères.
-                content = f"{title}\n```text\n"
-
-                for line in lines:
-                    candidate = content + line + "\n" + "```"
-
-                    if len(candidate) > 2000:
-                        content += "…\n"
+                        response.raise_for_status()
+                        logger.info("Discord log sent successfully")
                         break
 
-                    content += line + "\n"
+                    except httpx.HTTPStatusError as exc:
+                        logger.error(
+                            "Discord error: %s - %s",
+                            exc.response.status_code,
+                            exc.response.text[:300]
+                        )
+                        break
 
-                content += "```"
+                    except httpx.RequestError:
+                        attempts += 1
+                        logger.exception("Discord connection error")
 
-                saved = await db.discord_server_messages.find_one({
-                    "job_id": job_id,
-                    "place_id": place_id,
-                    "division": division
-                })
+                        if attempts >= 3:
+                            logger.error("Notification abandoned after 3 attempts")
+                            break
 
-                
-                headers = {
-                    "Authorization": f"Bot {DISCORD_BOT_TOKEN}"
-                }
+                        await asyncio.sleep(3)
 
-                image_url = best.get("image")
-
-                embeds = []
-
-                if isinstance(image_url, str) and image_url.startswith(("https://", "http://")):
-                    embeds.append({
-                        "image": {
-                            "url": image_url
-                        }
-                    })
-
-                payload = {
-                    "content": content,
-                    "embeds": embeds,
-                    "allowed_mentions": {"parse": []}
-                }                
-                
-                if saved and saved.get("message_id"):
-                    response = await hc.patch(
-                        f"{DISCORD_API}/channels/{channel_id}/messages/{saved['message_id']}",
-                        headers=headers,
-                        json=payload
-                    )
-
-                    if response.status_code == 404:
-                        saved = None
-                    else:
-                        response.raise_for_status()
-
-                if not saved or not saved.get("message_id"):
-                    response = await hc.post(
-                        f"{DISCORD_API}/channels/{channel_id}/messages",
-                        headers=headers,
-                        json=payload
-                    )
-                    response.raise_for_status()
-
-                    message_id = response.json()["id"]
-
-                    await db.discord_server_messages.update_one(
-                        {
-                            "job_id": job_id,
-                            "place_id": place_id,
-                            "division": division
-                        },
-                        {
-                            "$set": {
-                                "message_id": message_id,
-                                "channel_id": channel_id,
-                                "updated_at": now()
-                            }
-                        },
-                        upsert=True
-                    )
-
-                else:
-                    await db.discord_server_messages.update_one(
-                        {
-                            "job_id": job_id,
-                            "place_id": place_id,
-                            "division": division
-                        },
-                        {
-                            "$set": {
-                                "updated_at": now()
-                            }
-                        }
-                    )
-
-                logger.info(
-                    "Discord server summary updated: %s / %s",
-                    job_id,
-                    division
-                )
-
-                await asyncio.sleep(1)
-
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("Discord server summary error")
+                await asyncio.sleep(3)
 
             finally:
                 discord_log_queue.task_done()
 
-
-
-
-
-
-
-async def insert_log(name, mutation, job_id, place_id, players, generation="", source="bot", occurrence=0):
+async def insert_log(
+    name,
+    mutation,
+    job_id,
+    place_id,
+    players,
+    generation="",
+    source="bot"
+):
     clean_name = (name or "").strip()
     b = BY_NAME.get(clean_name.lower())
     brainrot_name = b["name"] if b else clean_name
@@ -1042,13 +901,14 @@ async def insert_log(name, mutation, job_id, place_id, players, generation="", s
     if not allowed:
         return None
 
+    # One database log per Brainrot / server / mutation.
     duplicate = await db.logs.find_one({
         "job_id": job_id,
-        "place_id": place_id or PLACE_ID,
         "name": brainrot_name,
         "mutation": mutation,
-        "occurrence": occurrence,
-        "created_at": {"$gte": now() - timedelta(minutes=10)}
+        "created_at": {
+            "$gte": now() - timedelta(minutes=10)
+        }
     })
 
     if duplicate:
@@ -1060,7 +920,6 @@ async def insert_log(name, mutation, job_id, place_id, players, generation="", s
         "rarity": rarity,
         "image": b["image"] if b else None,
         "mutation": mutation,
-        "occurrence": occurrence,
         "value": value,
         "value_text": fmt_value(value),
         "allowed_divisions": allowed,
@@ -1092,8 +951,6 @@ class BaseInfo(BaseModel):
     locked: Optional[bool] = None
     timer: Optional[str] = None
 
-
-
 class Ingest(BaseModel):
     job_id: str
     place_id: int = PLACE_ID
@@ -1107,17 +964,11 @@ async def ingest(body: Ingest, x_bot_token: Optional[str] = Header(None)):
         raise HTTPException(401, "Invalid bot token")
 
     n = 0
-    occurrences = {}
 
     for f in body.brainrots[:120]:
-        key = (f.name.strip().lower(), f.mutation)
-        occurrence = occurrences.get(key, 0)
-        occurrences[key] = occurrence + 1
-
         if await insert_log(
             f.name, f.mutation, body.job_id,
-            body.place_id, body.players, f.generation,
-            "bot", occurrence=occurrence
+            body.place_id, body.players, f.generation, "bot"
         ):
             n += 1
 
@@ -1180,174 +1031,44 @@ def log_view(log, divisions):
 
     return d
 
-
-
 @api.get("/logs")
 async def get_logs(
     limit: int = 60,
     division: Optional[str] = None,
-    
+    tier: Optional[str] = None,
     user=Depends(current_user)
 ):
     settings = await get_settings()
     cleared_at = settings.get("live_logs_cleared_at")
 
-    divisions = allowed_divisions(await user_access(user))
-
-    if not divisions:
-        return []
-
     q = {}
 
     if division in DIVISIONS:
-        if division not in divisions:
-            return []
         q["allowed_divisions"] = {"$in": [division]}
 
-    
+    # Old frontend compatibility.
+    if tier:
+        q["tier"] = tier
 
     if cleared_at:
         q["created_at"] = {"$gt": cleared_at}
 
-    raw_logs = await db.logs.find(
+    logs = await db.logs.find(
         q, {"_id": 0}
     ).sort(
         "created_at", -1
-    ).to_list(5000)
+    ).to_list(min(limit, 200))
 
-    grouped_servers = {}
+    divisions = allowed_divisions(await user_access(user))
 
-    for log in raw_logs:
-        # Ne garder que les Brainrots accessibles à cet utilisateur.
-        viewed = log_view(log, divisions)
-
-        visible_divisions = sorted(
-            set(viewed.get("allowed_divisions", [])) & divisions
-        )
-
-        if not visible_divisions:
-            continue
-
-        server_key = (
-            log.get("place_id"),
-            log.get("job_id")
-        )
-
-        if server_key not in grouped_servers:
-            grouped_servers[server_key] = {
-                "id": f"server:{log.get('place_id')}:{log.get('job_id')}",
-                "job_id": log.get("job_id"),
-                "place_id": log.get("place_id"),
-                "players": log.get("players", 0),
-                "created_at": log.get("created_at"),
-                "allowed_divisions": set(),
-                "brainrots": []
-            }
-
-        server = grouped_servers[server_key]
-
-        if log.get("created_at") and (
-            not server["created_at"]
-            or log["created_at"] > server["created_at"]
-        ):
-            server["created_at"] = log["created_at"]
-
-        server["players"] = log.get(
-            "players",
-            server["players"]
-        )
-
-        server["allowed_divisions"].update(visible_divisions)
-
-        server["brainrots"].append({
-            "name": log.get("name", "Unknown"),
-            "rarity": log.get("rarity", "Unknown"),
-            "image": log.get("image"),
-            "mutation": log.get("mutation", "Normal"),
-            "value": log.get("value", 0),
-            "value_text": log.get("value_text", "?"),
-            "allowed_divisions": visible_divisions
-        })
-
-    results = []
-
-    for server in grouped_servers.values():
-        brainrots = {}
-
-        for item in server["brainrots"]:
-            key = (
-                item["name"],
-                item["mutation"]
-            )
-
-            if key not in brainrots:
-                brainrots[key] = {
-                    **item,
-                    "count": 0
-                }
-
-            brainrots[key]["count"] += 1
-
-        items = sorted(
-            brainrots.values(),
-            key=lambda x: x["value"],
-            reverse=True
-        )
-
-        if not items:
-            continue
-
-        best = items[0]
-        allowed = sorted(server["allowed_divisions"])
-
-        summary = {
-            **server,
-            "allowed_divisions": allowed,
-            "divisions": allowed,
-            "division": allowed[0] if allowed else None,
-            "brainrots": items,
-            "name": best["name"],
-            "rarity": best["rarity"],
-            "image": best["image"],
-            "mutation": best["mutation"],
-            "value": best["value"],
-            "value_text": best["value_text"],
-            "locked": False
-        }
-
-        results.append(clean(summary))
-
-    results.sort(
-        key=lambda x: x.get("created_at") or "",
-        reverse=True
-    )
-
-    return results[:min(limit, 200)]
-
-
+    return [log_view(x, divisions) for x in logs]
 
 @api.get("/stats")
 async def stats(user=Depends(current_user)):
-    divisions = allowed_divisions(await user_access(user))
-
-    if not divisions:
-        return {
-            "chart": [
-                {"label": "Now" if i == 23 else f"-{23 - i}h", "count": 0}
-                for i in range(24)
-            ],
-            "counts": {"promax": 0, "midlight": 0, "farmer": 0},
-            "recent": {"promax": [], "midlight": [], "farmer": []},
-            "total": 0
-        }
-
     since = now() - timedelta(hours=24)
 
     logs = await db.logs.find(
-        {
-            "created_at": {"$gte": since},
-            "allowed_divisions": {"$in": list(divisions)}
-        },
+        {"created_at": {"$gte": since}},
         {"_id": 0, "job_id": 0}
     ).sort(
         "created_at", -1
@@ -1375,12 +1096,15 @@ async def stats(user=Depends(current_user)):
 
         hourly[idx] += 1
 
-        visible_divisions = [
-            d for d in x.get("allowed_divisions", [])
-            if d in divisions
-        ]
+        divisions = x.get(
+            "allowed_divisions",
+            [x.get("division")] if x.get("division") else []
+        )
 
-        for division in visible_divisions:
+        for division in divisions:
+            if division not in counts:
+                continue
+
             counts[division] += 1
 
             if len(recent[division]) < 8:
@@ -1401,61 +1125,17 @@ async def stats(user=Depends(current_user)):
         "total": len(logs)
     }
 
-
-
 @api.get("/leaderboard")
 async def leaderboard(user=Depends(current_user)):
-    divisions = allowed_divisions(await user_access(user))
-
-    top = await db.users.find(
-        {"total_spent": {"$gt": 0}},
-        {
-            "_id": 0,
-            "username": 1,
-            "display_name": 1,
-            "avatar": 1,
-            "total_spent": 1
-        }
-    ).sort("total_spent", -1).to_list(20)
-
-    pipeline = [
-        {
-            "$match": {
-                "created_at": {
-                    "$gte": now() - timedelta(hours=24)
-                },
-                "allowed_divisions": {
-                    "$in": list(divisions)
-                }
-            }
-        },
-        {
-            "$group": {
-                "_id": "$name",
-                "count": {"$sum": 1},
-                "image": {"$first": "$image"},
-                "best": {"$max": "$value"}
-            }
-        },
-        {"$sort": {"count": -1}},
-        {"$limit": 10}
-    ]
-
-    found = [
-        {
-            "name": x["_id"],
-            "count": x["count"],
-            "image": x["image"],
-            "best": fmt_value(x["best"])
-        }
-        async for x in db.logs.aggregate(pipeline)
-    ]
-
-    return {
-        "spenders": top,
-        "brainrots": found
-    }
-
+    top = await db.users.find({"total_spent": {"$gt": 0}}, {"_id": 0, "username": 1, "display_name": 1, "avatar": 1,
+                                                           "total_spent": 1}).sort("total_spent", -1).to_list(20)
+    pipeline = [{"$match": {"created_at": {"$gte": now() - timedelta(hours=24)}}},
+                {"$group": {"_id": "$name", "count": {"$sum": 1}, "image": {"$first": "$image"},
+                            "best": {"$max": "$value"}}},
+                {"$sort": {"count": -1}}, {"$limit": 10}]
+    found = [{"name": x["_id"], "count": x["count"], "image": x["image"], "best": fmt_value(x["best"])}
+             async for x in db.logs.aggregate(pipeline)]
+    return {"spenders": top, "brainrots": found}
 
 @api.get("/brainrots")
 async def brainrot_index():
@@ -1843,7 +1523,6 @@ async def script_settings(body: ScriptSettings):
 class Poll(ScriptAuth):
     since: Optional[str] = None
 
-
 @api.post("/script/poll")
 async def script_poll(body: Poll):
     user = await script_user(body)
@@ -1926,13 +1605,8 @@ async def script_report(body: Report):
         raise HTTPException(402, "No active slot")
 
     n = 0
-    occurrences = {}
 
     for f in body.brainrots[:120]:
-        key = (f.name.strip().lower(), f.mutation)
-        occurrence = occurrences.get(key, 0)
-        occurrences[key] = occurrence + 1
-
         if await insert_log(
             f.name,
             f.mutation,
@@ -1940,8 +1614,7 @@ async def script_report(body: Report):
             body.place_id,
             body.players,
             f.generation,
-            f"selfbot:{user['username']}",
-            occurrence=occurrence
+            f"selfbot:{user['username']}"
         ):
             n += 1
 
@@ -1980,7 +1653,6 @@ async def script_report(body: Report):
         }
 
     return {"inserted": n}
-
 
 async def selfbot_stats():
     agg = await db.selfbot_runs.aggregate([{"$match": {"source": {"$ne": "bot"}}}, {"$group": {"_id": None, "runs": {"$sum": 1}, "logged": {"$sum": "$logged"}}}]).to_list(1)
@@ -2033,7 +1705,6 @@ async def admin_base_scans(user=Depends(admin_user)):
         for scan in scans
     ]
 
-
 class SettingsIn(BaseModel):
     system_frozen: Optional[bool] = None
     frozen_divisions: Optional[List[str]] = None
@@ -2043,10 +1714,6 @@ class SettingsIn(BaseModel):
     owner_selfbot: Optional[bool] = None
     min_log_value: Optional[float] = None
     division_brainrots: Optional[Dict[str, List[str]]] = None
-
-
-
-
 
 @api.post("/admin/logs/clear")
 async def clear_live_logs(user=Depends(admin_user)):
@@ -2063,10 +1730,6 @@ async def clear_live_logs(user=Depends(admin_user)):
         "message": "Live Logs cleared for everyone",
         "cleared_at": cleared_at.isoformat()
     }
-
-
-
-
 
 async def send_discord_changelog(changes):
     if not DISCORD_BOT_TOKEN or not DISCORD_CHANGELOG_CHANNEL_ID:
@@ -2108,15 +1771,6 @@ async def send_discord_changelog(changes):
 
     except Exception:
         logger.exception("Erreur envoi changelog Discord")
-
-
-
-
-
-
-
-
-
 
 @api.put("/admin/settings")
 async def update_settings(body: SettingsIn, user=Depends(admin_user)):
@@ -2201,7 +1855,6 @@ async def update_settings(body: SettingsIn, user=Depends(admin_user)):
 
     return await get_settings()
 
-
 @api.get("/admin/users")
 async def admin_users(user=Depends(admin_user)):
     users = await db.users.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
@@ -2268,10 +1921,6 @@ async def revoke_slot(sid: str, user=Depends(admin_user)):
     await db.slots.update_one({"id": sid}, {"$set": {"expires_at": now()}})
     await db.market.update_many({"slot_id": sid, "status": "active"}, {"$set": {"status": "cancelled"}})
     return {"ok": True}
-
-
-
-
 
 async def migrate_old_divisions():
     mapping = {
@@ -2352,13 +2001,7 @@ async def migrate_old_divisions():
 
     logger.info("Division migration completed")
 
-
-
-
-
 app.include_router(api)
-
-
 
 @app.on_event("startup")
 async def startup():
@@ -2382,7 +2025,6 @@ async def startup():
     expiration_worker_task = asyncio.create_task(expiration_worker())
 
     
-
 
 app.add_middleware(
     CORSMiddleware,
