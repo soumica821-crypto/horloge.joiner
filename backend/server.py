@@ -495,60 +495,9 @@ async def send_discord_log(log):
 
     for division in log.get("allowed_divisions", []):
         if division in DISCORD_LOG_CHANNELS:
-            await discord_log_queue.put((job_id, place_id, division))
-
-
-    divisions = log.get("allowed_divisions", [])
-
-    mutation = log.get("mutation", "Normal")
-    multiplier = MUTATIONS.get(mutation, 1.0)
-
-    for division in divisions:
-        channel_id = DISCORD_LOG_CHANNELS.get(division)
-
-        if not channel_id:
-            logger.warning(
-                "Discord channel missing for division: %s",
-                division
+            await discord_log_queue.put(
+                (job_id, place_id, division)
             )
-            continue
-
-        embed = {
-            "title": log.get("name", "Unknown Brainrot"),
-            "color": DISCORD_COLORS.get(division, 0x5865F2),
-            "fields": [
-                {
-                    "name": "Rarity",
-                    "value": log.get("rarity", "Unknown"),
-                    "inline": True
-                },
-                {
-                    "name": "Mutation",
-                    "value": f"{mutation} (×{multiplier:g})",
-                    "inline": True
-                },
-                {
-                    "name": "Income",
-                    "value": log.get("value_text", "Unknown"),
-                    "inline": True
-                },
-                {
-                    "name": "Division",
-                    "value": DIVISIONS[division]["name"],
-                    "inline": True
-                }
-            ],
-            "footer": {
-                "text": "Horloge Joiner • Brainrot Logs"
-            },
-            "timestamp": log["created_at"].isoformat()
-        }
-
-        if log.get("image"):
-            embed["thumbnail"] = {"url": log["image"]}
-
-        await discord_log_queue.put((channel_id, embed))
-
 
 
 
