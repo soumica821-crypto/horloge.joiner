@@ -807,6 +807,9 @@ async def expiration_worker():
 
 
 
+
+
+
 async def discord_log_worker():
     async with httpx.AsyncClient(timeout=15) as hc:
         while True:
@@ -831,11 +834,13 @@ async def discord_log_worker():
                     continue
 
                 best = logs[0]
-
                 grouped = {}
 
                 for item in logs:
-                    key = (item["name"], item.get("mutation", "Normal"))
+                    key = (
+                        item["name"],
+                        item.get("mutation", "Normal")
+                    )
 
                     if key not in grouped:
                         grouped[key] = {
@@ -854,54 +859,41 @@ async def discord_log_worker():
                     reverse=True
                 )
 
-                lines = []
+                title = (
+                    f"🏆 {best['name']} — "
+                    f"{best.get('value_text', '?')}"
+                )
+
+                lines = [
+                    f"Division : {DIVISIONS[division]['name']}",
+                    f"Brainrots : {len(logs)}",
+                    f"Players : {best.get('players', '?')}",
+                    ""
+                ]
 
                 for item in items:
                     count = item["count"]
                     prefix = f"{count}x " if count > 1 else ""
 
                     lines.append(
-                        f"• {prefix}**{item['name']}** "
-                        f"— {item['value_text']} "
+                        f"{prefix}{item['name']} — "
+                        f"{item['value_text']} "
                         f"({item['mutation']})"
                     )
 
-                description = "\n".join(lines)
+                # Discord limite les messages à 2000 caractères.
+                content = f"{title}\n```text\n"
 
-                if len(description) > 4000:
-                    description = description[:3950] + "\n…"
+                for line in lines:
+                    candidate = content + line + "\n" + "```"
 
-                embed = {
-                    "title": f"🏆 {best['name']} — {best.get('value_text', '?')}",
-                    "description": description,
-                    "color": DISCORD_COLORS.get(division, 0x5865F2),
-                    "fields": [
-                        {
-                            "name": "Division",
-                            "value": DIVISIONS[division]["name"],
-                            "inline": True
-                        },
-                        {
-                            "name": "Brainrots found",
-                            "value": str(len(logs)),
-                            "inline": True
-                        },
-                        {
-                            "name": "Players",
-                            "value": str(best.get("players", "?")),
-                            "inline": True
-                        }
-                    ],
-                    "footer": {
-                        "text": "Horloge Joiner • Server Summary"
-                    },
-                    "timestamp": max(
-                        x["created_at"] for x in logs
-                    ).isoformat()
-                }
+                    if len(candidate) > 2000:
+                        content += "…\n"
+                        break
 
-                if best.get("image"):
-                    embed["thumbnail"] = {"url": best["image"]}
+                    content += line + "\n"
+
+                content += "```"
 
                 saved = await db.discord_server_messages.find_one({
                     "job_id": job_id,
@@ -914,7 +906,8 @@ async def discord_log_worker():
                 }
 
                 payload = {
-                    "embeds": [embed],
+                    "content": content,
+                    "embeds": [],
                     "allowed_mentions": {"parse": []}
                 }
 
@@ -963,7 +956,11 @@ async def discord_log_worker():
                             "place_id": place_id,
                             "division": division
                         },
-                        {"$set": {"updated_at": now()}}
+                        {
+                            "$set": {
+                                "updated_at": now()
+                            }
+                        }
                     )
 
                 logger.info(
@@ -981,7 +978,6 @@ async def discord_log_worker():
 
             finally:
                 discord_log_queue.task_done()
-
 
 
 
