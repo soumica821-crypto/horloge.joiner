@@ -1106,12 +1106,18 @@ async def ingest(body: Ingest, x_bot_token: Optional[str] = Header(None)):
     if x_bot_token != BOT_TOKEN:
         raise HTTPException(401, "Invalid bot token")
 
-    n = 0
+      n = 0
+    occurrences = {}
 
     for f in body.brainrots[:120]:
+        key = (f.name.strip().lower(), f.mutation)
+        occurrence = occurrences.get(key, 0)
+        occurrences[key] = occurrence + 1
+
         if await insert_log(
             f.name, f.mutation, body.job_id,
-            body.place_id, body.players, f.generation, "bot"
+            body.place_id, body.players, f.generation,
+            "bot", occurrence=occurrence
         ):
             n += 1
 
