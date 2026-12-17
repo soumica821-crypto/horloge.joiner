@@ -1196,8 +1196,7 @@ async def get_logs(
             return []
         q["allowed_divisions"] = {"$in": [division]}
 
-    if tier:
-        q["tier"] = tier
+    
 
     if cleared_at:
         q["created_at"] = {"$gt": cleared_at}
@@ -1396,18 +1395,59 @@ async def stats(user=Depends(current_user)):
 
 
 
-
 @api.get("/leaderboard")
 async def leaderboard(user=Depends(current_user)):
-    top = await db.users.find({"total_spent": {"$gt": 0}}, {"_id": 0, "username": 1, "display_name": 1, "avatar": 1,
-                                                           "total_spent": 1}).sort("total_spent", -1).to_list(20)
-    pipeline = [{"$match": {"created_at": {"$gte": now() - timedelta(hours=24)}}},
-                {"$group": {"_id": "$name", "count": {"$sum": 1}, "image": {"$first": "$image"},
-                            "best": {"$max": "$value"}}},
-                {"$sort": {"count": -1}}, {"$limit": 10}]
-    found = [{"name": x["_id"], "count": x["count"], "image": x["image"], "best": fmt_value(x["best"])}
-             async for x in db.logs.aggregate(pipeline)]
-    return {"spenders": top, "brainrots": found}
+    divisions = allowed_divisions(await user_access(user))
+
+    top = await db.users.find(
+        {"total_spent": {"$gt": 0}},
+        {
+            "_id": 0,
+            "username": 1,
+            "display_name": 1,
+            "avatar": 1,
+            "total_spent": 1
+        }
+    ).sort("total_spent", -1).to_list(20)
+
+    pipeline = [
+        {
+            "$match": {
+                "created_at": {
+                    "$gte": now() - timedelta(hours=24)
+                },
+                "allowed_divisions": {
+                    "$in": list(divisions)
+                }
+            }
+        },
+        {
+            "$group": {
+                "_id": "$name",
+                "count": {"$sum": 1},
+                "image": {"$first": "$image"},
+                "best": {"$max": "$value"}
+            }
+        },
+        {"$sort": {"count": -1}},
+        {"$limit": 10}
+    ]
+
+    found = [
+        {
+            "name": x["_id"],
+            "count": x["count"],
+            "image": x["image"],
+            "best": fmt_value(x["best"])
+        }
+        async for x in db.logs.aggregate(pipeline)
+    ]
+
+    return {
+        "spenders": top,
+        "brainrots": found
+    }
+
 
 @api.get("/brainrots")
 async def brainrot_index():
