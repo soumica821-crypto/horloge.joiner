@@ -990,13 +990,6 @@ async def discord_log_worker():
 
 
 async def insert_log(name, mutation, job_id, place_id, players, generation="", source="bot", occurrence=0):
-
-
-
-
-
-
-    
     clean_name = (name or "").strip()
     b = BY_NAME.get(clean_name.lower())
     brainrot_name = b["name"] if b else clean_name
@@ -1041,7 +1034,7 @@ async def insert_log(name, mutation, job_id, place_id, players, generation="", s
     if not allowed:
         return None
 
-      duplicate = await db.logs.find_one({
+    duplicate = await db.logs.find_one({
         "job_id": job_id,
         "place_id": place_id or PLACE_ID,
         "name": brainrot_name,
@@ -1077,7 +1070,6 @@ async def insert_log(name, mutation, job_id, place_id, players, generation="", s
 
     return [doc]
 
-
     
     
 
@@ -1106,7 +1098,7 @@ async def ingest(body: Ingest, x_bot_token: Optional[str] = Header(None)):
     if x_bot_token != BOT_TOKEN:
         raise HTTPException(401, "Invalid bot token")
 
-      n = 0
+    n = 0
     occurrences = {}
 
     for f in body.brainrots[:120]:
@@ -1252,7 +1244,7 @@ async def get_logs(
             "mutation": log.get("mutation", "Normal"),
             "value": log.get("value", 0),
             "value_text": log.get("value_text", "?"),
-            "created_at": log.get("created_at")
+          
         })
 
     divisions = allowed_divisions(await user_access(user))
@@ -1866,9 +1858,14 @@ async def script_report(body: Report):
     if not await user_access(user):
         raise HTTPException(402, "No active slot")
 
-    n = 0
+        n = 0
+    occurrences = {}
 
     for f in body.brainrots[:120]:
+        key = (f.name.strip().lower(), f.mutation)
+        occurrence = occurrences.get(key, 0)
+        occurrences[key] = occurrence + 1
+
         if await insert_log(
             f.name,
             f.mutation,
@@ -1876,7 +1873,8 @@ async def script_report(body: Report):
             body.place_id,
             body.players,
             f.generation,
-            f"selfbot:{user['username']}"
+            f"selfbot:{user['username']}",
+            occurrence=occurrence
         ):
             n += 1
 
