@@ -989,21 +989,14 @@ async def discord_log_worker():
 
 
 
+async def insert_log(name, mutation, job_id, place_id, players, generation="", source="bot", occurrence=0):
 
 
 
 
 
 
-async def insert_log(
-    name,
-    mutation,
-    job_id,
-    place_id,
-    players,
-    generation="",
-    source="bot"
-):
+    
     clean_name = (name or "").strip()
     b = BY_NAME.get(clean_name.lower())
     brainrot_name = b["name"] if b else clean_name
@@ -1048,15 +1041,14 @@ async def insert_log(
     if not allowed:
         return None
 
-    # One database log per Brainrot / server / mutation.
-    duplicate = await db.logs.find_one({
-        "job_id": job_id,
-        "name": brainrot_name,
-        "mutation": mutation,
-        "created_at": {
-            "$gte": now() - timedelta(minutes=10)
-        }
-    })
+  duplicate = await db.logs.find_one({
+    "job_id": job_id,
+    "place_id": place_id or PLACE_ID,
+    "name": brainrot_name,
+    "mutation": mutation,
+    "occurrence": occurrence,
+    "created_at": {"$gte": now() - timedelta(minutes=10)}
+})
 
     if duplicate:
         return None
