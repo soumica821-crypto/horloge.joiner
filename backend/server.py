@@ -1178,7 +1178,7 @@ def log_view(log, divisions):
 async def get_logs(
     limit: int = 60,
     division: Optional[str] = None,
-    tier: Optional[str] = None,
+    
     user=Depends(current_user)
 ):
     settings = await get_settings()
