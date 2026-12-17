@@ -1184,9 +1184,16 @@ async def get_logs(
     settings = await get_settings()
     cleared_at = settings.get("live_logs_cleared_at")
 
+    divisions = allowed_divisions(await user_access(user))
+
+    if not divisions:
+        return []
+
     q = {}
 
     if division in DIVISIONS:
+        if division not in divisions:
+            return []
         q["allowed_divisions"] = {"$in": [division]}
 
     if tier:
@@ -1204,6 +1211,16 @@ async def get_logs(
     grouped_servers = {}
 
     for log in raw_logs:
+        # Ne garder que les Brainrots accessibles à cet utilisateur.
+        viewed = log_view(log, divisions)
+
+        visible_divisions = sorted(
+            set(viewed.get("allowed_divisions", [])) & divisions
+        )
+
+        if not visible_divisions:
+            continue
+
         server_key = (
             log.get("place_id"),
             log.get("job_id")
@@ -1233,9 +1250,7 @@ async def get_logs(
             server["players"]
         )
 
-        server["allowed_divisions"].update(
-            log.get("allowed_divisions", [])
-        )
+        server["allowed_divisions"].update(visible_divisions)
 
         server["brainrots"].append({
             "name": log.get("name", "Unknown"),
@@ -1244,10 +1259,9 @@ async def get_logs(
             "mutation": log.get("mutation", "Normal"),
             "value": log.get("value", 0),
             "value_text": log.get("value_text", "?"),
-          
+            "allowed_divisions": visible_divisions
         })
 
-    divisions = allowed_divisions(await user_access(user))
     results = []
 
     for server in grouped_servers.values():
@@ -1290,15 +1304,9 @@ async def get_logs(
             "image": best["image"],
             "mutation": best["mutation"],
             "value": best["value"],
-            "value_text": best["value_text"]
+            "value_text": best["value_text"],
+            "locked": False
         }
-
-        summary["locked"] = not bool(
-            set(allowed) & divisions
-        )
-
-        if summary["locked"]:
-            summary["job_id"] = None
 
         results.append(clean(summary))
 
@@ -1311,15 +1319,28 @@ async def get_logs(
 
 
 
-
-
-
 @api.get("/stats")
 async def stats(user=Depends(current_user)):
+    divisions = allowed_divisions(await user_access(user))
+
+    if not divisions:
+        return {
+            "chart": [
+                {"label": "Now" if i == 23 else f"-{23 - i}h", "count": 0}
+                for i in range(24)
+            ],
+            "counts": {"promax": 0, "midlight": 0, "farmer": 0},
+            "recent": {"promax": [], "midlight": [], "farmer": []},
+            "total": 0
+        }
+
     since = now() - timedelta(hours=24)
 
     logs = await db.logs.find(
-        {"created_at": {"$gte": since}},
+        {
+            "created_at": {"$gte": since},
+            "allowed_divisions": {"$in": list(divisions)}
+        },
         {"_id": 0, "job_id": 0}
     ).sort(
         "created_at", -1
@@ -1347,15 +1368,12 @@ async def stats(user=Depends(current_user)):
 
         hourly[idx] += 1
 
-        divisions = x.get(
-            "allowed_divisions",
-            [x.get("division")] if x.get("division") else []
-        )
+        visible_divisions = [
+            d for d in x.get("allowed_divisions", [])
+            if d in divisions
+        ]
 
-        for division in divisions:
-            if division not in counts:
-                continue
-
+        for division in visible_divisions:
             counts[division] += 1
 
             if len(recent[division]) < 8:
@@ -1375,6 +1393,7 @@ async def stats(user=Depends(current_user)):
         "recent": recent,
         "total": len(logs)
     }
+
 
 
 
@@ -1858,7 +1877,7 @@ async def script_report(body: Report):
     if not await user_access(user):
         raise HTTPException(402, "No active slot")
 
-        n = 0
+    n = 0
     occurrences = {}
 
     for f in body.brainrots[:120]:
