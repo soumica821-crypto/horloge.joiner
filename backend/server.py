@@ -1041,14 +1041,14 @@ async def insert_log(name, mutation, job_id, place_id, players, generation="", s
     if not allowed:
         return None
 
-  duplicate = await db.logs.find_one({
-    "job_id": job_id,
-    "place_id": place_id or PLACE_ID,
-    "name": brainrot_name,
-    "mutation": mutation,
-    "occurrence": occurrence,
-    "created_at": {"$gte": now() - timedelta(minutes=10)}
-})
+      duplicate = await db.logs.find_one({
+        "job_id": job_id,
+        "place_id": place_id or PLACE_ID,
+        "name": brainrot_name,
+        "mutation": mutation,
+        "occurrence": occurrence,
+        "created_at": {"$gte": now() - timedelta(minutes=10)}
+    })
 
     if duplicate:
         return None
@@ -1059,6 +1059,7 @@ async def insert_log(name, mutation, job_id, place_id, players, generation="", s
         "rarity": rarity,
         "image": b["image"] if b else None,
         "mutation": mutation,
+        "occurrence": occurrence,
         "value": value,
         "value_text": fmt_value(value),
         "allowed_divisions": allowed,
