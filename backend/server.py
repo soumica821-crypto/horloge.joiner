@@ -905,12 +905,24 @@ async def discord_log_worker():
                     "Authorization": f"Bot {DISCORD_BOT_TOKEN}"
                 }
 
-                payload = {
-                    "content": content,
-                    "embeds": [],
-                    "allowed_mentions": {"parse": []}
-                }
+                image_url = best.get("image")
 
+embeds = []
+
+if isinstance(image_url, str) and image_url.startswith(("https://", "http://")):
+    embeds.append({
+        "image": {
+            "url": image_url
+        }
+    })
+
+payload = {
+    "content": content,
+    "embeds": embeds,
+    "allowed_mentions": {"parse": []}
+}
+                
+                
                 if saved and saved.get("message_id"):
                     response = await hc.patch(
                         f"{DISCORD_API}/channels/{channel_id}/messages/{saved['message_id']}",
